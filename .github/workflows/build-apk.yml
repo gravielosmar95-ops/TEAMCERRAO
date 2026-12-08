@@ -26,8 +26,11 @@ jobs:
         with:
           channel: stable
 
-      - name: Preparar Android
-        run: flutter create . --platforms=android --org com.teamcerrao
+      
+     - name: Preparar Android
+        run: |
+          flutter create --platforms=android --org com.teamcerrao --project-name team_cerrao /tmp/team_cerrao_android
+          cp -R /tmp/team_cerrao_android/android ./android
 
       - name: Descargar dependencias
         run: flutter pub get
