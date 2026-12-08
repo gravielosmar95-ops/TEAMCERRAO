@@ -26,8 +26,50 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Crear estructura Android
-        run: flutter create . --platforms=android --org com.teamcerrao
+      
+      - name: Activar Core Library Desugaring
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          kts = Path("android/app/build.gradle.kts")
+          groovy = Path("android/app/build.gradle")
+
+          p = kts if kts.exists() else groovy
+          s = p.read_text()
+
+          if p.suffix == ".kts":
+              if "isCoreLibraryDesugaringEnabled" not in s:
+                  s = re.sub(
+                      r"(compileOptions\s*\{)",
+                      r"\1\n        isCoreLibraryDesugaringEnabled = true",
+                      s, count=1
+                  )
+              dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          else:
+              if "coreLibraryDesugaringEnabled" not in s:
+                  s = re.sub(
+                      r"(compileOptions\s*\{)",
+                      r"\1\n        coreLibraryDesugaringEnabled true",
+                      s, count=1
+                  )
+              dep = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+
+          if dep not in s:
+              if re.search(r"dependencies\s*\{", s):
+                  s = re.sub(
+                      r"(dependencies\s*\{)",
+                      r"\1\n    " + dep,
+                      s, count=1
+                  )
+              else:
+                  s += "\ndependencies {\n    " + dep + "\n}\n"
+
+          p.write_text(s)
+          print("Desugaring configurado en", p)
+          PY
+
 
       - name: Configurar permisos del almanaque
         run: |
