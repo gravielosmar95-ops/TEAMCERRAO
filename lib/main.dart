@@ -5,6 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 const bg = Color(0xFF080D12);
 const panel = Color(0xFF111B24);
@@ -66,13 +69,13 @@ class LocalData {
   static Future<Map<String, dynamic>> load() async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getString(_key);
-    if (raw == null) return {'birds': [], 'captures': [], 'pairs': [], 'health': []};
+    if (raw == null) return {'birds': [], 'captures': [], 'pairs': [], 'health': [], 'agenda': []};
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
-      for (final k in ['birds','captures','pairs','health']) { m.putIfAbsent(k, () => []); }
+      for (final k in ['birds','captures','pairs','health','agenda']) { m.putIfAbsent(k, () => []); }
       return m;
     } catch (_) {
-      return {'birds': [], 'captures': [], 'pairs': [], 'health': []};
+      return {'birds': [], 'captures': [], 'pairs': [], 'health': [], 'agenda': []};
     }
   }
   static Future<void> save(Map<String, dynamic> data) async {
@@ -87,8 +90,9 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  Map<String,dynamic> data = {'birds': [], 'captures': [], 'pairs': [], 'health': []};
+  Map<String,dynamic> data = {'birds': [], 'captures': [], 'pairs': [], 'health': [], 'agenda': []};
   int tab = 0;
+  String birdFilter = 'Macho';
   bool loading = true;
   final picker = ImagePicker();
 
@@ -96,8 +100,40 @@ class _HomePageState extends State<HomePage> {
   List<Map<String,dynamic>> get captures => List<Map<String,dynamic>>.from(data['captures']);
   List<Map<String,dynamic>> get pairs => List<Map<String,dynamic>>.from(data['pairs']);
   List<Map<String,dynamic>> get health => List<Map<String,dynamic>>.from(data['health']);
+  List<Map<String,dynamic>> get agenda => List<Map<String,dynamic>>.from(data['agenda']);
+  final FlutterLocalNotificationsPlugin notifications = FlutterLocalNotificationsPlugin();
+  DateTime selectedAgendaDate = DateTime.now();
 
-  @override void initState() { super.initState(); _load(); }
+  @override void initState() { super.initState(); _load(); _initAgendaNotifications(); }
+
+  Future<void> _initAgendaNotifications() async {
+    tzdata.initializeTimeZones();
+    // Puerto Rico no utiliza horario de verano.
+    tz.setLocalLocation(tz.getLocation('America/Puerto_Rico'));
+    const settings = InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'));
+    await notifications.initialize(settings);
+    final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await android?.requestNotificationsPermission();
+  }
+
+  Future<void> _scheduleAgendaAlarm(Map<String,dynamic> item) async {
+    if (item['alarm'] != true) return;
+    final date = DateTime.tryParse('${item['date']} ${item['time']}');
+    if (date == null || !date.isAfter(DateTime.now())) return;
+    final when = tz.TZDateTime.from(date, tz.local);
+    await notifications.zonedSchedule(
+      (int.parse(item['id'].toString()) % 2147483647),
+      'TEAM CERRAO · ${item['title']}',
+      (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
+      when,
+      const NotificationDetails(android: AndroidNotificationDetails(
+        'team_cerrao_agenda', 'Almanaque TEAM CERRAO',
+        channelDescription: 'Avisos y recordatorios del palomar',
+        importance: Importance.max, priority: Priority.high)),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle);
+  }
+
   Future<void> _load() async {
     data = await LocalData.load();
     if (mounted) setState(() => loading = false);
@@ -140,7 +176,7 @@ class _HomePageState extends State<HomePage> {
     return await _keepMedia(f.path, 'videos');
   }
 
-  int get _navIndex => tab == 6 ? 3 : (tab >= 0 && tab <= 2 ? tab : 0);
+  int get _navIndex => tab == 7 ? 3 : (tab >= 0 && tab <= 2 ? tab : 0);
 
   void _goTo(int page) {
     if (mounted) setState(() => tab = page);
@@ -162,8 +198,8 @@ class _HomePageState extends State<HomePage> {
           const Text('ACCESOS RÁPIDOS', style: TextStyle(
             color: gold, fontWeight: FontWeight.w900, letterSpacing: 2)),
           const SizedBox(height: 12),
-          _quickMenuTile(ctx, Icons.health_and_safety_rounded, 'Salud',
-            'Tratamientos y cuidados del palomar', aqua, 5),
+          _quickMenuTile(ctx, Icons.calendar_month_rounded, 'Almanaque',
+            'Notas, fechas y alarmas del palomar', aqua, 5),
           _quickMenuTile(ctx, Icons.favorite_rounded, 'Parejas',
             'Reproducción y registro de pichones', gold, 3),
           _quickMenuTile(ctx, Icons.account_tree_rounded, 'Pedigree',
@@ -191,8 +227,7 @@ class _HomePageState extends State<HomePage> {
 
   @override Widget build(BuildContext context) {
     final pages = [_dashboardPage(), _birdsPage(), _capturesPage(),
-      _breedingPage(), _treePage(), _healthPage(), _backupPage(),
-      _statisticsPage(), _settingsPage(), _aboutPage()];
+      _breedingPage(), _treePage(), _agendaPage(), _backupPage(), _statsPage()];
     return Scaffold(
       appBar: AppBar(
         title: const Row(children: [
@@ -224,12 +259,12 @@ class _HomePageState extends State<HomePage> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _navIndex,
-        onDestinationSelected: (v) => _goTo([0, 1, 2, 6][v]),
+        onDestinationSelected: (v) => _goTo([0, 1, 2, 7][v]),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.dashboard), label: 'Inicio'),
           NavigationDestination(icon: Icon(Icons.pets_outlined), selectedIcon: Icon(Icons.pets), label: 'Palomas'),
           NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'Capturas'),
-          NavigationDestination(icon: Icon(Icons.backup_outlined), label: 'Respaldo'),
+          NavigationDestination(icon: Icon(Icons.bar_chart_rounded), selectedIcon: Icon(Icons.insights), label: 'Estadísticas'),
         ],
       ),
     );
@@ -288,225 +323,170 @@ class _HomePageState extends State<HomePage> {
 
   Widget _dashboardAction(String title, String subtitle, IconData icon,
       Color color, int destination) => Expanded(child: InkWell(
-    borderRadius: BorderRadius.circular(19),
+    borderRadius: BorderRadius.circular(18),
     onTap: () => _goTo(destination),
     child: Container(
-      height: 148,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+      height: 145,
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xFF142638), Color(0xFF050A10), Color(0xFF101B29)]),
-        borderRadius: BorderRadius.circular(19),
-        border: Border.all(color: color.withOpacity(.86), width: 1.35),
-        boxShadow: [BoxShadow(color: color.withOpacity(.22), blurRadius: 17, spreadRadius: 1)],
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [color.withOpacity(.19), panel, panel]),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withOpacity(.42)),
+        boxShadow: [BoxShadow(color: color.withOpacity(.07), blurRadius: 16)],
       ),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Container(width: 54, height: 54,
-          decoration: BoxDecoration(shape: BoxShape.circle,
-            color: color.withOpacity(.10),
-            border: Border.all(color: color.withOpacity(.75), width: 1.2),
-            boxShadow: [BoxShadow(color: color.withOpacity(.20), blurRadius: 13)]),
-          child: Icon(icon, color: color, size: 30)),
-        const SizedBox(height: 10),
-        Text(title, textAlign: TextAlign.center,
-          style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14,
-            color: Colors.white, letterSpacing: .2)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: color, size: 27),
+        const SizedBox(height: 12),
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
         const SizedBox(height: 3),
-        Text(subtitle, textAlign: TextAlign.center, maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: muted, fontSize: 9)),
+        Text(subtitle, style: const TextStyle(color: muted, fontSize: 10)),
+        const SizedBox(height: 8),
+        Align(alignment: Alignment.centerRight,
+          child: Icon(Icons.arrow_forward_rounded, color: color, size: 18)),
       ]),
     ),
   ));
+
+  Widget _dashboardWideAction(String title, String subtitle, IconData icon,
+      Color color, int destination) => InkWell(
+    borderRadius: BorderRadius.circular(18),
+    onTap: () => _goTo(destination),
+    child: Container(
+      width: double.infinity,
+      height: 92,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight,
+          colors: [color.withOpacity(.20), panel, panel]),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withOpacity(.48)),
+        boxShadow: [BoxShadow(color: color.withOpacity(.09), blurRadius: 16)],
+      ),
+      child: Row(children: [
+        Container(width: 52, height: 52,
+          decoration: BoxDecoration(color: color.withOpacity(.13),
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(color: color.withOpacity(.42))),
+          child: Icon(icon, color: color, size: 29)),
+        const SizedBox(width: 14),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+          const SizedBox(height: 4),
+          Text(subtitle, style: const TextStyle(color: muted, fontSize: 10)),
+        ])),
+        Icon(Icons.arrow_forward_rounded, color: color, size: 21),
+      ]),
+    ),
+  );
 
   Widget _dashboardPage() {
     final year = DateTime.now().year.toString();
     final yearCaptures = captures.where((c) =>
       (c['date'] ?? '').toString().startsWith(year)).length;
-    return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 110), children: [
+    return ListView(padding: const EdgeInsets.fromLTRB(14, 10, 14, 100), children: [
       Container(
-        padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
+        padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(26),
           gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-            colors: [Color(0xFF182B3A), Color(0xFF080D12), Color(0xFF111A25)]),
-          border: Border.all(color: gold.withOpacity(.72), width: 1.25),
-          boxShadow: [BoxShadow(color: aqua.withOpacity(.16), blurRadius: 26, spreadRadius: 1)],
+            colors: [Color(0xFF071522), Color(0xFF102B43), Color(0xFF080D12)]),
+          border: Border.all(color: gold.withOpacity(.8), width: 1.5),
+          boxShadow: [BoxShadow(color: aqua.withOpacity(.20), blurRadius: 25, spreadRadius: 1)],
         ),
         child: Column(children: [
-          Container(width: 82, height: 82,
-            decoration: BoxDecoration(shape: BoxShape.circle,
-              color: const Color(0xFF0B151E),
-              border: Border.all(color: gold.withOpacity(.85), width: 1.6),
-              boxShadow: [BoxShadow(color: gold.withOpacity(.20), blurRadius: 20)]),
-            child: const Icon(Icons.pets_rounded, size: 45, color: gold)),
-          const SizedBox(height: 12),
+          const Icon(Icons.flutter_dash_rounded, size: 66, color: gold),
+          const SizedBox(height: 7),
           const Text('TEAM CERRAO', textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900,
-              letterSpacing: 3.0, color: gold, shadows: [Shadow(color: gold, blurRadius: 12)])),
+            style: TextStyle(fontSize: 30, height: 1.05, color: gold,
+              fontWeight: FontWeight.w900, letterSpacing: 2.4,
+              shadows: [Shadow(color: aqua, blurRadius: 13)])),
           const SizedBox(height: 5),
-          const Text('UNIÓN  •  PASIÓN  •  LEALTAD', textAlign: TextAlign.center,
-            style: TextStyle(color: aqua, fontSize: 10, letterSpacing: 2.1,
-              fontWeight: FontWeight.w800)),
-          const SizedBox(height: 18),
-          Container(height: 1, color: gold.withOpacity(.38)),
-          const SizedBox(height: 14),
-          const Text('CENTRO DE CONTROL', textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white, fontSize: 13, letterSpacing: 2.4,
-              fontWeight: FontWeight.w900)),
-          const SizedBox(height: 14),
+          const Text('UNIÓN  •  PASIÓN  •  LEALTAD',
+            style: TextStyle(color: aqua, fontSize: 10, letterSpacing: 2, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 20),
+          Container(width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(border: Border.all(color: gold, width: 1.4),
+              borderRadius: BorderRadius.circular(12), color: Colors.black.withOpacity(.38)),
+            child: const Text('CENTRO DE CONTROL', textAlign: TextAlign.center,
+              style: TextStyle(color: gold, fontSize: 17, fontWeight: FontWeight.w900, letterSpacing: 1.8)),
+          ),
+          const SizedBox(height: 15),
           Row(children: [
-            _dashboardStat('PALOMAS', '${birds.length}', Icons.pets, gold, 1),
+            _dashboardStat('Palomas', '${birds.length}', Icons.pets, gold, 1),
             const SizedBox(width: 8),
-            _dashboardStat('CAPTURAS', '${captures.length}', Icons.center_focus_strong, aqua, 2),
+            _dashboardStat('Capturas', '${captures.length}', Icons.center_focus_strong, aqua, 2),
             const SizedBox(width: 8),
-            _dashboardStat('ESTE AÑO', '$yearCaptures', Icons.calendar_month, const Color(0xFF58B9FF), 7),
+            _dashboardStat('Año $year', '$yearCaptures', Icons.calendar_month, const Color(0xFF58B9FF), 7),
           ]),
         ]),
       ),
-      const SizedBox(height: 23),
-      const Text('ACCESO PRINCIPAL', textAlign: TextAlign.center,
-        style: TextStyle(color: gold, fontSize: 11, letterSpacing: 2.5,
-          fontWeight: FontWeight.w900)),
-      const SizedBox(height: 13),
-      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _dashboardAction('Palomas', 'Fichas individuales', Icons.pets_rounded, gold, 1),
-        const SizedBox(width: 11),
-        _dashboardAction('Parejas', 'Reproducción', Icons.favorite_rounded, const Color(0xFFFF78A8), 3),
-      ]),
-      const SizedBox(height: 11),
-      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _dashboardAction('Capturas', 'Historial de encierres', Icons.center_focus_strong, aqua, 2),
-        const SizedBox(width: 11),
-        _dashboardAction('Estadísticas', 'Resumen por año', Icons.query_stats_rounded, const Color(0xFF58B9FF), 7),
-      ]),
-      const SizedBox(height: 11),
-      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _dashboardAction('Configuración', 'Opciones de la app', Icons.settings_rounded, const Color(0xFFB9A5FF), 8),
-        const SizedBox(width: 11),
-        _dashboardAction('Acerca de', 'TEAM CERRAO', Icons.info_outline_rounded, muted, 9),
-      ]),
-      const SizedBox(height: 16),
-      Card(child: ListTile(
-        leading: const Icon(Icons.bolt_rounded, color: gold, size: 27),
-        title: const Text('Más herramientas', style: TextStyle(fontWeight: FontWeight.w800)),
-        subtitle: const Text('Salud y Pedigree están disponibles en el botón +',
-          style: TextStyle(color: muted, fontSize: 11)),
-        trailing: const Icon(Icons.add_circle_outline, color: aqua),
-      )),
-    ]);
-  }
-
-  Widget _statisticsPage() {
-    final year = DateTime.now().year.toString();
-    final current = captures.where((c) => (c['date'] ?? '').toString().startsWith(year)).length;
-    final males = birds.where((b) => b['sex'] == 'Macho').length;
-    final females = birds.where((b) => b['sex'] == 'Hembra').length;
-    return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 28), children: [
-      _sectionTitle('Estadísticas', 'Resumen general de TEAM CERRAO', Icons.query_stats_rounded,
-        () => _goTo(2), button: 'Ver capturas'),
-      Row(children: [
-        _dashboardStat('PALOMAS', '${birds.length}', Icons.pets, gold, 1),
-        const SizedBox(width: 8),
-        _dashboardStat('CAPTURAS', '${captures.length}', Icons.center_focus_strong, aqua, 2),
-      ]),
-      const SizedBox(height: 9),
-      Row(children: [
-        _dashboardStat('AÑO $year', '$current', Icons.calendar_month, const Color(0xFF58B9FF), 2),
-        const SizedBox(width: 8),
-        _dashboardStat('PAREJAS', '${pairs.length}', Icons.favorite, const Color(0xFFFF78A8), 3),
-      ]),
       const SizedBox(height: 18),
-      Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('COMPOSICIÓN DEL PALOMAR', style: TextStyle(color: gold,
-            fontWeight: FontWeight.w900, letterSpacing: 1.2, fontSize: 11)),
-          const SizedBox(height: 15),
-          _stat('Machos', '$males', Icons.male, const Color(0xFF58B9FF)),
-          const SizedBox(height: 9),
-          _stat('Hembras', '$females', Icons.female, const Color(0xFFFF78A8)),
-          const SizedBox(height: 9),
-          _stat('Cuidados registrados', '${health.length}', Icons.health_and_safety, aqua),
-        ]))),
-      const SizedBox(height: 12),
-      FilledButton.icon(onPressed: () => _goTo(2), icon: const Icon(Icons.photo_library_outlined),
-        label: const Text('Abrir historial de capturas')),
+      Row(children: [
+        _dashboardAction('ESTADÍSTICAS', 'Progreso y resultados', Icons.query_stats, gold, 7),
+        const SizedBox(width: 10),
+        _dashboardAction('PALOMAS', 'Machos y hembras', Icons.pets, const Color(0xFF58B9FF), 1),
+      ]),
+      const SizedBox(height: 10),
+      Row(children: [
+        _dashboardAction('CAPTURAS', 'Historial de encierres', Icons.center_focus_strong, aqua, 2),
+        const SizedBox(width: 10),
+        _dashboardAction('PAREJAS', 'Parejas y árbol genealógico', Icons.account_tree, const Color(0xFFFFC857), 3),
+      ]),
+      const SizedBox(height: 10),
+      _dashboardWideAction('ALMANAQUE', 'Notas · Fechas importantes · Alarmas y recordatorios',
+        Icons.calendar_month_rounded, const Color(0xFF42D6A4), 5),
+      const SizedBox(height: 16),
+      Center(child: Text('TEAM CERRAO  ·  MÁS QUE UN EQUIPO, UNA FAMILIA',
+        textAlign: TextAlign.center, style: TextStyle(color: gold.withOpacity(.9),
+          fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1))),
     ]);
   }
 
-  Widget _settingsPage() => ListView(padding: const EdgeInsets.all(14), children: [
-    _sectionTitle('Configuración', 'Herramientas y datos de la aplicación', Icons.settings_rounded,
-      () => _goTo(6), button: 'Respaldo'),
-    Card(child: Column(children: [
-      ListTile(leading: const Icon(Icons.backup_rounded, color: aqua),
-        title: const Text('Respaldo de datos'), subtitle: const Text('Información del almacenamiento local'),
-        onTap: () => _goTo(6)),
-      const Divider(height: 1),
-      ListTile(leading: const Icon(Icons.health_and_safety, color: gold),
-        title: const Text('Salud del palomar'), subtitle: const Text('Tratamientos y cuidados'),
-        onTap: () => _goTo(5)),
-      const Divider(height: 1),
-      ListTile(leading: const Icon(Icons.account_tree, color: Color(0xFF58B9FF)),
-        title: const Text('Pedigree'), subtitle: const Text('Árbol genealógico'),
-        onTap: () => _goTo(4)),
-      const Divider(height: 1),
-      ListTile(leading: const Icon(Icons.info_outline, color: muted),
-        title: const Text('Acerca de TEAM CERRAO'), onTap: () => _goTo(9)),
-    ])),
-  ]);
-
-  Widget _aboutPage() => ListView(padding: const EdgeInsets.all(18), children: [
-    const SizedBox(height: 22),
-    Container(padding: const EdgeInsets.all(24), decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(24), color: panel,
-      border: Border.all(color: gold.withOpacity(.55))),
-      child: const Column(children: [
-        Icon(Icons.pets_rounded, color: gold, size: 58),
-        SizedBox(height: 14),
-        Text('TEAM CERRAO', style: TextStyle(color: gold, fontSize: 25,
-          fontWeight: FontWeight.w900, letterSpacing: 2.5)),
-        SizedBox(height: 7),
-        Text('UNIÓN • PASIÓN • LEALTAD', style: TextStyle(color: aqua,
-          fontSize: 10, letterSpacing: 1.8, fontWeight: FontWeight.bold)),
-        SizedBox(height: 20),
-        Text('Aplicación para organizar el palomar, registrar encierres, administrar parejas y conservar la genealogía de cada ejemplar.',
-          textAlign: TextAlign.center, style: TextStyle(color: muted, height: 1.5)),
+  Widget _birdsPage() => ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 90), children: [
+    _sectionTitle('PALOMAS', 'Selecciona el grupo de ejemplares', Icons.pets, _addBird),
+    Row(children: [
+      Expanded(child: _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF))),
+      const SizedBox(width: 10),
+      Expanded(child: _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6))),
+    ]),
+    const SizedBox(height: 12),
+    Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(
+      color: panel, borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: birdFilter == 'Macho' ? const Color(0xFF168CFF) : const Color(0xFFFF72B6), width: 1.2)),
+      child: Row(children: [
+        Icon(birdFilter == 'Macho' ? Icons.male : Icons.female,
+          color: birdFilter == 'Macho' ? const Color(0xFF58B9FF) : const Color(0xFFFF72B6), size: 25),
+        const SizedBox(width: 9),
+        Text('${birdFilter.toUpperCase()}ES', style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4)),
+        const Spacer(),
+        Text('${birds.where((b) => b['sex'] == birdFilter).length} EJEMPLARES',
+          style: const TextStyle(color: muted, fontSize: 10)),
       ])),
+    const SizedBox(height: 8),
+    if (!birds.any((b) => b['sex'] == birdFilter))
+      _Empty('Todavía no hay ${birdFilter.toLowerCase()}es registrados.'),
+    if (birds.any((b) => b['sex'] == birdFilter))
+      _groupCard(birdFilter, birds.where((b) => b['sex'] == birdFilter).toList()),
+    const SizedBox(height: 8),
+    OutlinedButton.icon(onPressed: _addBird, icon: const Icon(Icons.add, color: gold),
+      label: const Text('REGISTRAR NUEVA PALOMA')),
   ]);
 
-  Widget _birdsPage() => ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 22), children: [
-    Container(
-      padding: const EdgeInsets.all(18),
+  Widget _sexFilterButton(String sex, IconData icon, Color color) => InkWell(
+    onTap: () => setState(() => birdFilter = sex),
+    borderRadius: BorderRadius.circular(15),
+    child: Container(padding: const EdgeInsets.symmetric(vertical: 15),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22),
-        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
-          colors: [Color(0xFF1B3541), Color(0xFF111A22), Color(0xFF171A22)]),
-        border: Border.all(color: aqua.withOpacity(.28)),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('CENTRO DE CONTROL', style: TextStyle(color: aqua, fontSize: 10,
-          letterSpacing: 2, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 5),
-        const Text('Tu palomar,\\ntodo bajo control.', style: TextStyle(fontSize: 23,
-          height: 1.1, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 14),
-        Row(children: [
-          Expanded(child: _stat('Palomas', '${birds.length}', Icons.pets, gold)),
-          const SizedBox(width: 8),
-          Expanded(child: _stat('Capturas', '${captures.length}', Icons.center_focus_strong, aqua)),
-          const SizedBox(width: 8),
-          Expanded(child: _stat('Parejas', '${pairs.length}', Icons.favorite, Colors.pinkAccent)),
-        ]),
-      ]),
-    ),
-    const SizedBox(height: 20),
-    _sectionTitle('Mis palomas', 'Fichas individuales y anillas', Icons.pets, _addBird),
-    if (birds.isEmpty) const _Empty('Todavía no hay palomas. Pulsa Añadir para comenzar.'),
-    for (final sex in ['Macho','Hembra','Sin especificar']) ...[
-      if (birds.any((b) => (b['sex'] ?? 'Sin especificar') == sex))
-        _groupCard(sex, birds.where((b) => (b['sex'] ?? 'Sin especificar') == sex).toList()),
-    ],
-  ]);
+        color: birdFilter == sex ? color.withOpacity(.22) : panel,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: birdFilter == sex ? color : color.withOpacity(.35), width: birdFilter == sex ? 2 : 1)),
+      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(icon, color: color), const SizedBox(width: 7),
+        Text(sex.toUpperCase() + 'S', style: TextStyle(color: color, fontWeight: FontWeight.w900, letterSpacing: 1)),
+      ])),
+  );
 
   Widget _groupCard(String sex, List<Map<String,dynamic>> group) => Card(
     child: Padding(padding: const EdgeInsets.all(12), child: Column(
@@ -855,6 +835,16 @@ class _HomePageState extends State<HomePage> {
           onPressed:()=>_addChick(p),child:const Text('Registrar pichón'))),
       ],
     ))),
+    const SizedBox(height:18),
+    const Text('ÁRBOL GENEALÓGICO', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+    const SizedBox(height:8),
+    for(final b in birds) Card(child:ExpansionTile(
+      leading:_photo(b['photo']), title:Text(birdLabel(b),style:const TextStyle(fontWeight:FontWeight.bold)),
+      subtitle:const Text('Padres y descendencia',style:TextStyle(color:muted,fontSize:11)),
+      children:[_ancestor(b['father'],'Padre',0),_ancestor(b['mother'],'Madre',0),
+        for(final child in birds.where((x)=>x['father']==b['id']||x['mother']==b['id']))
+          ListTile(leading:const Icon(Icons.south,color:aqua),title:Text('Descendiente: ${birdLabel(child)}'))],
+    )),
   ]);
 
   Future<void> _addPair() async {
@@ -923,43 +913,155 @@ class _HomePageState extends State<HomePage> {
     ));
   }
 
-  Widget _healthPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _sectionTitle('Salud y cuidados','Organiza las atenciones del palomar',Icons.health_and_safety,_addHealth),
-    if(health.isEmpty) const _Empty('No hay cuidados registrados.'),
-    for(final h in health) Card(child:ListTile(
-      title:Text(h['type']??''),subtitle:Text('${h['date']} ${h['time']??''}\\n${h['bird']==''?'Todo el palomar':birdLabel(birdById(h['bird'])??{})} · ${h['product']??''}',
-        style:const TextStyle(color:muted,fontSize:11)),
-      isThreeLine:true,leading:Icon(h['done']==true?Icons.check_circle:Icons.schedule,
-        color:h['done']==true?aqua:gold),
-      trailing:PopupMenuButton<String>(onSelected:(v)async{
-        if(v=='toggle')h['done']=!(h['done']==true);else data['health'].removeWhere((x)=>x['id']==h['id']);
-        await _save();
-      },itemBuilder:(_)=>[const PopupMenuItem(value:'toggle',child:Text('Cambiar estado')),
-        const PopupMenuItem(value:'delete',child:Text('Eliminar'))]),
-    )),
-  ]);
+  Widget _agendaPage() {
+    final year = selectedAgendaDate.year;
+    final month = selectedAgendaDate.month;
+    final first = DateTime(year, month, 1);
+    final days = DateUtils.getDaysInMonth(year, month);
+    final offset = first.weekday - 1;
+    final selectedKey = _agendaDateKey(selectedAgendaDate);
+    final dayItems = agenda.where((a) => a['date'] == selectedKey).toList()
+      ..sort((a,b) => (a['time'] ?? '').toString().compareTo((b['time'] ?? '').toString()));
+    final upcoming = agenda.where((a) => (a['date'] ?? '').toString().compareTo(_agendaDateKey(DateTime.now())) >= 0 && a['done'] != true).toList()
+      ..sort((a,b) => '${a['date']} ${a['time']}'.compareTo('${b['date']} ${b['time']}'));
+    return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 100), children: [
+      _sectionTitle('ALMANAQUE', 'Organiza fechas, notas y recordatorios', Icons.calendar_month_rounded, _addAgendaItem, button: 'Nueva nota'),
+      Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
+        color: panel, borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: aqua.withOpacity(.35))),
+        child: Column(children: [
+          Row(children: [
+            IconButton(onPressed: () => setState(() => selectedAgendaDate = DateTime(year, month-1, 1)), icon: const Icon(Icons.chevron_left, color: gold)),
+            Expanded(child: Text('${_monthName(month).toUpperCase()} $year', textAlign: TextAlign.center,
+              style: const TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.5))),
+            IconButton(onPressed: () => setState(() => selectedAgendaDate = DateTime(year, month+1, 1)), icon: const Icon(Icons.chevron_right, color: gold)),
+          ]),
+          Row(children: [
+            for (final d in ['L','M','X','J','V','S','D']) Expanded(child: Center(child: Text(d, style: const TextStyle(color: muted, fontWeight: FontWeight.bold)))),
+          ]),
+          const SizedBox(height: 7),
+          for (int row=0; row<((offset+days+6)~/7); row++) Row(children: [
+            for (int col=0; col<7; col++) Builder(builder: (context) {
+              final day = row*7+col-offset+1;
+              if (day<1 || day>days) return const Expanded(child: SizedBox(height:42));
+              final date = DateTime(year,month,day);
+              final key = _agendaDateKey(date);
+              final has = agenda.any((a)=>a['date']==key && a['done']!=true);
+              final chosen = key==selectedKey;
+              final today = key==_agendaDateKey(DateTime.now());
+              return Expanded(child: InkWell(onTap: ()=>setState(()=>selectedAgendaDate=date), child: Container(
+                height:42, margin:const EdgeInsets.all(2), decoration:BoxDecoration(
+                  color:chosen?aqua.withOpacity(.22):Colors.transparent,
+                  borderRadius:BorderRadius.circular(11),
+                  border:Border.all(color:chosen?aqua:(today?gold.withOpacity(.7):Colors.transparent))),
+                child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+                  Text('$day',style:TextStyle(color:chosen?aqua:Colors.white,fontWeight:chosen?FontWeight.w900:FontWeight.normal)),
+                  if(has) Container(width:5,height:5,decoration:const BoxDecoration(color:gold,shape:BoxShape.circle)),
+                ]),
+              )));
+            }),
+          ]),
+        ])),
+      const SizedBox(height:16),
+      Text('ACTIVIDADES · ${selectedAgendaDate.day.toString().padLeft(2,'0')}/${month.toString().padLeft(2,'0')}/$year',
+        style:const TextStyle(color:gold,fontWeight:FontWeight.w900,letterSpacing:1.1)),
+      const SizedBox(height:8),
+      if(dayItems.isEmpty) const _Empty('No tienes notas para esta fecha. Pulsa “Nueva nota” para apuntar algo.'),
+      for(final a in dayItems) _agendaCard(a),
+      const SizedBox(height:16),
+      const Text('PRÓXIMOS RECORDATORIOS',style:TextStyle(color:gold,fontWeight:FontWeight.w900,letterSpacing:1.1)),
+      const SizedBox(height:8),
+      if(upcoming.isEmpty) const _Empty('No hay actividades pendientes.'),
+      for(final a in upcoming.take(8)) _agendaCard(a),
+    ]);
+  }
 
-  Future<void> _addHealth() async {
-    final date=TextEditingController(text:DateTime.now().toIso8601String().substring(0,10)),
-      time=TextEditingController(),product=TextEditingController(),notes=TextEditingController(),repeat=TextEditingController();
-    String type='Desparasitación',bird='';
+  String _agendaDateKey(DateTime d) => '${d.year.toString().padLeft(4,'0')}-${d.month.toString().padLeft(2,'0')}-${d.day.toString().padLeft(2,'0')}';
+  String _monthName(int m) => const ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'][m-1];
+
+  Widget _agendaCard(Map<String,dynamic> a) => Card(child:ListTile(
+    leading:Icon(a['done']==true?Icons.check_circle:((a['alarm']==true)?Icons.alarm:Icons.sticky_note_2),color:a['done']==true?aqua:gold),
+    title:Text(a['title']??'Nota',style:const TextStyle(fontWeight:FontWeight.w800)),
+    subtitle:Text('${a['date']??''} · ${a['time']??'Sin hora'}${(a['notes']??'').toString().isEmpty?'':'\n${a['notes']}'}',style:const TextStyle(color:muted,fontSize:11)),
+    isThreeLine:(a['notes']??'').toString().isNotEmpty,
+    trailing:PopupMenuButton<String>(onSelected:(v)async{
+      if(v=='done') {a['done']=!(a['done']==true); if(a['done']==true) await notifications.cancel(int.parse(a['id'].toString()) % 2147483647);}
+      if(v=='delete') {await notifications.cancel(int.parse(a['id'].toString()) % 2147483647);data['agenda'].removeWhere((x)=>x['id']==a['id']);}
+      await _save();
+    },itemBuilder:(_)=>[PopupMenuItem(value:'done',child:Text(a['done']==true?'Marcar pendiente':'Marcar realizada')),const PopupMenuItem(value:'delete',child:Text('Eliminar'))]),
+  ));
+
+  Future<void> _addAgendaItem() async {
+    final title=TextEditingController(),notes=TextEditingController();
+    DateTime date=selectedAgendaDate; TimeOfDay time=TimeOfDay.now(); bool alarm=true;
     await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
-      backgroundColor:panel,title:const Text('Añadir cuidado'),
+      backgroundColor:panel,title:const Text('Nueva nota / recordatorio'),
       content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        DropdownButtonFormField<String>(value:type,items:['Desparasitación','Vitaminas','Vacunas','Tratamiento','Revisión','Otro'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),
-          onChanged:(v)=>setD(()=>type=v!)),
-        DropdownButtonFormField<String>(value:bird,decoration:const InputDecoration(labelText:'Asignar a'),
-          items:[const DropdownMenuItem(value:'',child:Text('Todo el palomar')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],
-          onChanged:(v)=>setD(()=>bird=v??'')),
-        _field(date,'Fecha'),_field(time,'Hora'),_field(product,'Producto / medicamento'),
-        _field(repeat,'Repetir cada (días, opcional)'),_field(notes,'Notas',max:2),
+        _field(title,'Título o actividad'),
+        ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.calendar_month,color:gold),title:Text(_agendaDateKey(date)),subtitle:const Text('Fecha'),onTap:()async{final d=await showDatePicker(context:ctx,initialDate:date,firstDate:DateTime(2020),lastDate:DateTime(2100));if(d!=null)setD(()=>date=d);}),
+        ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.access_time,color:aqua),title:Text(time.format(ctx)),subtitle:const Text('Hora de la alarma'),onTap:()async{final t=await showTimePicker(context:ctx,initialTime:time);if(t!=null)setD(()=>time=t);}),
+        _field(notes,'Notas / detalles',max:3),
+        SwitchListTile(contentPadding:EdgeInsets.zero,value:alarm,activeColor:aqua,title:const Text('Activar alarma'),subtitle:const Text('Aviso en el teléfono a la fecha y hora elegidas'),onChanged:(v)=>setD(()=>alarm=v),),
       ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
-        FilledButton(onPressed:()async{data['health'].add({'id':id(),'type':type,'bird':bird,
-          'date':date.text,'time':time.text,'product':product.text,'repeat':repeat.text,
-          'notes':notes.text,'done':false});await _save();if(ctx.mounted)Navigator.pop(ctx);},
-          child:const Text('Guardar'))],
+        FilledButton(onPressed:()async{
+          if(title.text.trim().isEmpty){snack('Escribe un título para la nota.');return;}
+          final idValue=id(); final dateKey=_agendaDateKey(date); final timeText='${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}';
+          final item=<String,dynamic>{'id':idValue,'title':title.text.trim(),'date':dateKey,'time':timeText,'notes':notes.text.trim(),'alarm':alarm,'done':false};
+          data['agenda'].add(item); await _save();
+          try {await _scheduleAgendaAlarm(item);} catch(e) {snack('La nota se guardó, pero no se pudo programar la alarma: $e');}
+          if(ctx.mounted)Navigator.pop(ctx); setState(()=>selectedAgendaDate=date);
+        },child:const Text('Guardar'))],
     )));
+  }
+
+  Widget _statsPage() {
+    final year = DateTime.now().year.toString();
+    final current = captures.where((c) => (c['date'] ?? '').toString().startsWith(year)).toList();
+    final counts = <String,int>{};
+    for (final b in birds) {
+      counts[birdLabel(b)] = captures.where((c) => c['bird'] == b['id']).length;
+    }
+    final best = counts.values.isEmpty ? 0 : counts.values.reduce((a,b) => a > b ? a : b);
+    return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 90), children: [
+      _sectionTitle('ESTADÍSTICAS', 'Rendimiento de cada ejemplar y del palomar', Icons.query_stats, () => _goTo(2), button: 'Ver capturas'),
+      Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20), gradient: const LinearGradient(
+          colors: [Color(0xFF18334A), Color(0xFF101820)]), border: Border.all(color: gold.withOpacity(.55))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('RESULTADO DEL PALOMAR · $year', style: const TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1)),
+          const SizedBox(height: 14),
+          Row(children: [
+            Expanded(child: _stat('Capturas del año', '${current.length}', Icons.center_focus_strong, aqua)),
+            const SizedBox(width: 9),
+            Expanded(child: _stat('Ejemplares', '${birds.length}', Icons.pets, const Color(0xFF58B9FF))),
+            const SizedBox(width: 9),
+            Expanded(child: _stat('Parejas', '${pairs.length}', Icons.favorite, gold)),
+          ]),
+        ])),
+      const SizedBox(height: 18),
+      const Text('PROCESO DE CADA EJEMPLAR', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.4)),
+      const SizedBox(height: 8),
+      if (birds.isEmpty) const _Empty('Añade palomas y registra sus capturas para ver el rendimiento.'),
+      for (final b in birds) Builder(builder: (context) {
+        final all = captures.where((c) => c['bird'] == b['id']).length;
+        final thisYear = current.where((c) => c['bird'] == b['id']).length;
+        final progress = best == 0 ? 0.0 : all / best;
+        return Card(child: Padding(padding: const EdgeInsets.all(13), child: Column(children: [
+          Row(children: [_photo(b['photo']), const SizedBox(width:10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(birdLabel(b), style: const TextStyle(fontWeight: FontWeight.w900)),
+            Text('${b['sex'] ?? 'Sexo no indicado'} · ${b['color'] ?? 'Color no indicado'}', style: const TextStyle(color: muted, fontSize: 11)),
+          ])), Text('$all', style: const TextStyle(color: gold, fontSize: 24, fontWeight: FontWeight.w900))]),
+          const SizedBox(height: 10), LinearProgressIndicator(value: progress, minHeight: 7,
+            backgroundColor: panel2, color: aqua, borderRadius: BorderRadius.circular(8)),
+          const SizedBox(height: 7), Row(children: [
+            Text('Total: $all capturas', style: const TextStyle(color: muted, fontSize: 10)),
+            const Spacer(), Text('Este año: $thisYear', style: const TextStyle(color: aqua, fontSize: 10, fontWeight: FontWeight.bold)),
+          ]),
+          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: () => _birdDetail(b), child: const Text('Ver ficha y proceso'))),
+        ])));
+      }),
+    ]);
   }
 
   Widget _backupPage()=>ListView(padding:const EdgeInsets.all(14),children:[
@@ -972,7 +1074,7 @@ class _HomePageState extends State<HomePage> {
       const Text('Los registros se guardan en este teléfono. Las nuevas fotos y vídeos se copian al almacenamiento privado de TEAM CERRAO.',
         style:TextStyle(color:muted,height:1.4)),
       const Divider(height:24),
-      Text('Palomas: ${birds.length}  ·  Capturas: ${captures.length}\\nParejas: ${pairs.length}  ·  Cuidados: ${health.length}',
+      Text('Palomas: ${birds.length}  ·  Capturas: ${captures.length}\\nParejas: ${pairs.length}  ·  Notas: ${agenda.length}',
         style:const TextStyle(color:gold,fontWeight:FontWeight.bold)),
       const SizedBox(height:10),
       const Text('Importante: antes de cambiar de teléfono, necesitaremos incorporar una función de exportación y recuperación de copias que incluya también las fotos y vídeos.',
