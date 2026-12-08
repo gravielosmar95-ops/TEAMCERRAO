@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -26,50 +26,52 @@ jobs:
           channel: stable
           cache: true
 
-      
+      - name: Crear estructura Android
+        run: |
+          flutter create --platforms=android --org com.teamcerrao --project-name team_cerrao .
+          echo "Archivos Android generados:"
+          find android -maxdepth 3 -type f
+
       - name: Activar Core Library Desugaring
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          kts = Path("android/app/build.gradle.kts")
-          groovy = Path("android/app/build.gradle")
+          folder = Path("android/app")
+          candidates = list(folder.glob("build.gradle")) + list(folder.glob("build.gradle.kts"))
 
-          p = kts if kts.exists() else groovy
+          if not candidates:
+              print("No se encontró el archivo Gradle.")
+              print("Archivos encontrados:")
+              for p in Path("android").rglob("*"):
+                  print(p)
+              raise SystemExit(1)
+
+          p = candidates[0]
           s = p.read_text()
+          kotlin = p.name.endswith(".kts")
 
-          if p.suffix == ".kts":
-              if "isCoreLibraryDesugaringEnabled" not in s:
-                  s = re.sub(
-                      r"(compileOptions\s*\{)",
-                      r"\1\n        isCoreLibraryDesugaringEnabled = true",
-                      s, count=1
-                  )
-              dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
+          if kotlin:
+              enabled = "isCoreLibraryDesugaringEnabled = true"
+              dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
           else:
-              if "coreLibraryDesugaringEnabled" not in s:
-                  s = re.sub(
-                      r"(compileOptions\s*\{)",
-                      r"\1\n        coreLibraryDesugaringEnabled true",
-                      s, count=1
-                  )
-              dep = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+              enabled = "coreLibraryDesugaringEnabled true"
+              dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
 
-          if dep not in s:
-              if re.search(r"dependencies\s*\{", s):
-                  s = re.sub(
-                      r"(dependencies\s*\{)",
-                      r"\1\n    " + dep,
-                      s, count=1
-                  )
-              else:
-                  s += "\ndependencies {\n    " + dep + "\n}\n"
+          if "CoreLibraryDesugaringEnabled" not in s and "coreLibraryDesugaringEnabled" not in s:
+              s, count = re.subn(r"(compileOptions\s*\{)", r"\1\n        " + enabled, s, count=1)
+              if count == 0:
+                  raise SystemExit("No se encontró compileOptions en " + str(p))
+
+          if dependency not in s:
+              s, count = re.subn(r"(dependencies\s*\{)", r"\1\n    " + dependency, s, count=1)
+              if count == 0:
+                  raise SystemExit("No se encontró dependencies en " + str(p))
 
           p.write_text(s)
-          print("Desugaring configurado en", p)
+          print("Desugaring configurado en:", p)
           PY
-
 
       - name: Configurar permisos del almanaque
         run: |
@@ -91,7 +93,6 @@ jobs:
               <receiver
                   android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
                   android:exported="false"/>
-
               <receiver
                   android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
                   android:exported="false"
@@ -109,6 +110,7 @@ jobs:
               s = s.replace("</application>", receivers + "\n</application>", 1)
 
           p.write_text(s)
+          print("Permisos del almanaque configurados.")
           PY
 
       - name: Instalar dependencias
