@@ -1,54 +1,13 @@
-
-name: Compilar APK TEAM CERRAO
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Descargar proyecto
-        uses: actions/checkout@v4
-
-      - name: Configurar Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Instalar Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Crear estructura Android
-        run: |
-          flutter create --platforms=android --org com.teamcerrao --project-name team_cerrao .
-          echo "Archivos Android generados:"
-          find android -maxdepth 3 -type f
-
-      - name: Activar Core Library Desugaring
-        run: |
+     - name: Activar Core Library Desugaring
+      run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          folder = Path("android/app")
-          candidates = list(folder.glob("build.gradle")) + list(folder.glob("build.gradle.kts"))
+          p = Path("android/app/build.gradle.kts")
+          if not p.exists():
+              p = Path("android/app/build.gradle")
 
-          if not candidates:
-              print("No se encontró el archivo Gradle.")
-              print("Archivos encontrados:")
-              for p in Path("android").rglob("*"):
-                  print(p)
-              raise SystemExit(1)
-
-          p = candidates[0]
           s = p.read_text()
           kotlin = p.name.endswith(".kts")
 
@@ -59,69 +18,14 @@ jobs:
               enabled = "coreLibraryDesugaringEnabled true"
               dependency = "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
 
-          if "CoreLibraryDesugaringEnabled" not in s and "coreLibraryDesugaringEnabled" not in s:
+          if "isCoreLibraryDesugaringEnabled" not in s and "coreLibraryDesugaringEnabled" not in s:
               s, count = re.subn(r"(compileOptions\s*\{)", r"\1\n        " + enabled, s, count=1)
               if count == 0:
-                  raise SystemExit("No se encontró compileOptions en " + str(p))
+                  raise SystemExit("No se encontró compileOptions")
 
           if dependency not in s:
-              s, count = re.subn(r"(dependencies\s*\{)", r"\1\n    " + dependency, s, count=1)
-              if count == 0:
-                  raise SystemExit("No se encontró dependencies en " + str(p))
+              s += "\n\ndependencies {\n    " + dependency + "\n}\n"
 
           p.write_text(s)
-          print("Desugaring configurado en:", p)
+          print("Desugaring activado correctamente en", p)
           PY
-
-      - name: Configurar permisos del almanaque
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("android/app/src/main/AndroidManifest.xml")
-          s = p.read_text()
-
-          permissions = """
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-          """
-
-          if "android.permission.POST_NOTIFICATIONS" not in s:
-              s = s.replace("<application", permissions + "\n    <application", 1)
-
-          receivers = """
-              <receiver
-                  android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
-                  android:exported="false"/>
-              <receiver
-                  android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
-                  android:exported="false"
-                  android:directBootAware="true">
-                  <intent-filter>
-                      <action android:name="android.intent.action.BOOT_COMPLETED"/>
-                      <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
-                      <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
-                      <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
-                  </intent-filter>
-              </receiver>
-          """
-
-          if "ScheduledNotificationReceiver" not in s:
-              s = s.replace("</application>", receivers + "\n</application>", 1)
-
-          p.write_text(s)
-          print("Permisos del almanaque configurados.")
-          PY
-
-      - name: Instalar dependencias
-        run: flutter pub get
-
-      - name: Compilar APK
-        run: flutter build apk --release
-
-      - name: Guardar APK como artefacto
-        uses: actions/upload-artifact@v4
-        with:
-          name: TEAM-CERRAO-APK
-          path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 30
