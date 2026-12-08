@@ -2,10 +2,9 @@
 name: Compilar APK TEAM CERRAO
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+  push:
+    branches: [ main ]
 
 jobs:
   build:
@@ -16,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
@@ -25,24 +24,60 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          cache: true
 
-      - name: Preparar Android
+      - name: Crear estructura Android
+        run: flutter create . --platforms=android --org com.teamcerrao
+
+      - name: Configurar permisos del almanaque
         run: |
-          flutter create --platforms=android --org com.teamcerrao --project-name team_cerrao /tmp/team_cerrao_android
-          cp -R /tmp/team_cerrao_android/android ./android
+          python3 - <<'PY'
+          from pathlib import Path
 
-      - name: Descargar dependencias
+          p = Path("android/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+
+          permissions = """
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+          """
+
+          if "android.permission.POST_NOTIFICATIONS" not in s:
+              s = s.replace("<application", permissions + "\n    <application", 1)
+
+          receivers = """
+              <receiver
+                  android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+                  android:exported="false"/>
+
+              <receiver
+                  android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+                  android:exported="false"
+                  android:directBootAware="true">
+                  <intent-filter>
+                      <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                      <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                      <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                      <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
+                  </intent-filter>
+              </receiver>
+          """
+
+          if "ScheduledNotificationReceiver" not in s:
+              s = s.replace("</application>", receivers + "\n</application>", 1)
+
+          p.write_text(s)
+          PY
+
+      - name: Instalar dependencias
         run: flutter pub get
 
       - name: Compilar APK
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease -x lintVitalAnalyzeRelease
+        run: flutter build apk --release
 
-      - name: Guardar APK
+      - name: Guardar APK como artefacto
         uses: actions/upload-artifact@v4
         with:
           name: TEAM-CERRAO-APK
           path: build/app/outputs/flutter-apk/app-release.apk
-
+          retention-days: 30
