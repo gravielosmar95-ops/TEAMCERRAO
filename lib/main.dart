@@ -472,6 +472,143 @@ class _HomePageState extends State<HomePage> {
     )));
   }
 
+
+  Future<void> _editBird(Map<String,dynamic> b) async {
+    final ring = TextEditingController(text: (b['ring'] ?? '').toString());
+    final name = TextEditingController(text: (b['name'] ?? '').toString());
+    final color = TextEditingController(text: (b['color'] ?? '').toString());
+    final birth = TextEditingController(text: (b['birth'] ?? '').toString());
+    final origin = TextEditingController(text: (b['origin'] ?? '').toString());
+    final notes = TextEditingController(text: (b['notes'] ?? '').toString());
+
+    String sex = ['Macho', 'Hembra', 'Sin especificar'].contains(b['sex'])
+        ? b['sex'].toString() : 'Sin especificar';
+    final otherBirds = birds.where((x) => x['id'] != b['id']).toList();
+    String father = otherBirds.any((x) => x['id'] == b['father'])
+        ? b['father'].toString() : '';
+    String mother = otherBirds.any((x) => x['id'] == b['mother'])
+        ? b['mother'].toString() : '';
+    String photo = (b['photo'] ?? '').toString();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          backgroundColor: panel,
+          title: const Text('Editar ficha de paloma'),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final selected = await choosePhoto();
+                      if (selected != null) setD(() => photo = selected);
+                    },
+                    icon: const Icon(Icons.photo_camera, color: aqua),
+                    label: Text(photo.isEmpty ? 'Añadir foto' : 'Cambiar fotografía'),
+                  ),
+                  if (photo.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.file(
+                          File(photo), height: 110, width: 140, fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: muted),
+                        ),
+                      ),
+                    ),
+                  _field(ring, 'Anilla *'),
+                  _field(name, 'Nombre'),
+                  DropdownButtonFormField<String>(
+                    value: sex,
+                    decoration: const InputDecoration(labelText: 'Sexo'),
+                    items: ['Macho', 'Hembra', 'Sin especificar']
+                        .map((v) => DropdownMenuItem(value: v, child: Text(v)))
+                        .toList(),
+                    onChanged: (v) => setD(() => sex = v ?? 'Sin especificar'),
+                  ),
+                  _field(color, 'Color / variedad'),
+                  _field(birth, 'Fecha de nacimiento (AAAA-MM-DD)'),
+                  _field(origin, 'Procedencia'),
+                  DropdownButtonFormField<String>(
+                    value: father,
+                    decoration: const InputDecoration(labelText: 'Padre'),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('No especificado')),
+                      ...otherBirds.map((x) => DropdownMenuItem(
+                        value: x['id'].toString(), child: Text(birdLabel(x)),
+                      )),
+                    ],
+                    onChanged: (v) => setD(() => father = v ?? ''),
+                  ),
+                  DropdownButtonFormField<String>(
+                    value: mother,
+                    decoration: const InputDecoration(labelText: 'Madre'),
+                    items: [
+                      const DropdownMenuItem(value: '', child: Text('No especificado')),
+                      ...otherBirds.map((x) => DropdownMenuItem(
+                        value: x['id'].toString(), child: Text(birdLabel(x)),
+                      )),
+                    ],
+                    onChanged: (v) => setD(() => mother = v ?? ''),
+                  ),
+                  _field(notes, 'Observaciones', max: 3),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                final newRing = ring.text.trim();
+                if (newRing.isEmpty) {
+                  snack('La anilla es obligatoria');
+                  return;
+                }
+                if (birds.any((x) =>
+                    x['id'] != b['id'] && (x['ring'] ?? '').toString().trim() == newRing)) {
+                  snack('Esa anilla ya está registrada');
+                  return;
+                }
+                // Actualiza el mismo registro: conserva su ID y las capturas vinculadas.
+                b['ring'] = newRing;
+                b['name'] = name.text.trim();
+                b['sex'] = sex;
+                b['color'] = color.text.trim();
+                b['birth'] = birth.text.trim();
+                b['origin'] = origin.text.trim();
+                b['father'] = father;
+                b['mother'] = mother;
+                b['notes'] = notes.text.trim();
+                b['photo'] = photo;
+                await _save();
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) snack('Ficha actualizada correctamente');
+              },
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Guardar cambios'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    ring.dispose();
+    name.dispose();
+    color.dispose();
+    birth.dispose();
+    origin.dispose();
+    notes.dispose();
+  }
+
   void _birdDetail(Map<String,dynamic> b) {
     final own=captures.where((c)=>c['bird']==b['id']).toList();
     showModalBottomSheet(context:context,isScrollControlled:true,backgroundColor:panel,
@@ -490,8 +627,19 @@ class _HomePageState extends State<HomePage> {
             trailing:(c['video']??'').toString().isNotEmpty
               ? IconButton(icon:const Icon(Icons.play_circle_fill,color:aqua),onPressed:()=>_playVideo(c['video']))
               : null),
-          Wrap(spacing:8,children:[
-            FilledButton(onPressed:(){Navigator.pop(ctx);setState(()=>tab=2);_addCapture(preselected:b['id']);},
+          Wrap(spacing:8,runSpacing:8,children:[
+            FilledButton.icon(
+              onPressed:(){
+                Navigator.pop(ctx);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _editBird(b);
+                });
+              },
+              icon:const Icon(Icons.edit_outlined),
+              label:const Text('Editar ficha'),
+            ),
+            FilledButton.tonal(
+              onPressed:(){Navigator.pop(ctx);setState(()=>tab=2);_addCapture(preselected:b['id']);},
               child:const Text('Registrar captura')),
             TextButton(onPressed:()async{Navigator.pop(ctx);data['birds'].removeWhere((x)=>x['id']==b['id']);await _save();},
               child:const Text('Eliminar ficha')),
