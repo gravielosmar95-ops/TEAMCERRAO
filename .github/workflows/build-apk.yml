@@ -1,5 +1,6 @@
-     - name: Activar Core Library Desugaring
-      run: |
+
+      - name: Activar Core Library Desugaring
+        run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
