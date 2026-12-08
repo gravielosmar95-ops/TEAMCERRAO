@@ -1,14 +1,49 @@
 
-      - name: Activar Core Library Desugaring
+name: Compilar APK TEAM CERRAO
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+
+      - name: Configurar Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Instalar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Crear estructura Android
+        run: flutter create --platforms=android --org com.teamcerrao --project-name team_cerrao .
+
+      - name: Configurar Android y notificaciones
+        shell: bash
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
 
-          p = Path("android/app/build.gradle.kts")
-          if not p.exists():
-              p = Path("android/app/build.gradle")
+          folder = Path("android/app")
+          files = list(folder.glob("build.gradle")) + list(folder.glob("build.gradle.kts"))
 
+          if not files:
+              raise SystemExit("No se encontró el archivo Gradle de Android.")
+
+          p = files[0]
           s = p.read_text()
           kotlin = p.name.endswith(".kts")
 
@@ -22,11 +57,56 @@
           if "isCoreLibraryDesugaringEnabled" not in s and "coreLibraryDesugaringEnabled" not in s:
               s, count = re.subn(r"(compileOptions\s*\{)", r"\1\n        " + enabled, s, count=1)
               if count == 0:
-                  raise SystemExit("No se encontró compileOptions")
+                  raise SystemExit("No se encontró compileOptions.")
 
           if dependency not in s:
-              s += "\n\ndependencies {\n    " + dependency + "\n}\n"
+              match = re.search(r"dependencies\s*\{", s)
+              if match:
+                  pos = match.end()
+                  s = s[:pos] + "\n    " + dependency + s[pos:]
+              else:
+                  s += "\n\ndependencies {\n    " + dependency + "\n}\n"
 
           p.write_text(s)
-          print("Desugaring activado correctamente en", p)
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          m = manifest.read_text()
+
+          perms = """
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+          """
+          if "android.permission.POST_NOTIFICATIONS" not in m:
+              m = m.replace("<application", perms + "\n    <application", 1)
+
+          receivers = """
+              <receiver android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" android:exported="false"/>
+              <receiver android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver" android:exported="false" android:directBootAware="true">
+                  <intent-filter>
+                      <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                      <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                      <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                      <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
+                  </intent-filter>
+              </receiver>
+          """
+          if "ScheduledNotificationReceiver" not in m:
+              m = m.replace("</application>", receivers + "\n</application>", 1)
+
+          manifest.write_text(m)
+          print("Configuración Android terminada.")
           PY
+
+      - name: Instalar dependencias
+        run: flutter pub get
+
+      - name: Compilar APK
+        run: flutter build apk --release
+
+      - name: Guardar APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: TEAM-CERRAO-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
+
