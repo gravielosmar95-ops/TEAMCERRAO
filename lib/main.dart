@@ -131,7 +131,8 @@ class _HomePageState extends State<HomePage> {
         'team_cerrao_agenda', 'Almanaque TEAM CERRAO',
         channelDescription: 'Avisos y recordatorios del palomar',
         importance: Importance.max, priority: Priority.high)),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle);
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
   }
 
   Future<void> _load() async {
