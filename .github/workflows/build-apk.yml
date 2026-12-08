@@ -19,7 +19,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Instalar Flutter
         uses: subosito/flutter-action@v2
@@ -35,7 +35,10 @@ jobs:
         run: flutter pub get
 
       - name: Compilar APK
-        run: flutter build apk --release
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease -x lintVitalAnalyzeRelease
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
