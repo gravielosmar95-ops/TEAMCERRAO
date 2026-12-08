@@ -3,6 +3,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:video_player/video_player.dart';
+
+const bg = Color(0xFF080D12);
+const panel = Color(0xFF111B24);
+const panel2 = Color(0xFF172530);
+const gold = Color(0xFFD6AE55);
+const aqua = Color(0xFF38D6C4);
+const muted = Color(0xFF9AAAB5);
 
 void main() => runApp(const TeamCerraoApp());
 
@@ -13,17 +22,47 @@ class TeamCerraoApp extends StatelessWidget {
     title: 'TEAM CERRAO',
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFB58A36), brightness: Brightness.light),
-      scaffoldBackgroundColor: const Color(0xFFF3F5F7),
-      appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF17212B), foregroundColor: Colors.white),
       useMaterial3: true,
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: bg,
+      colorScheme: const ColorScheme.dark(
+        primary: gold, secondary: aqua, surface: panel,
+        onPrimary: bg, onSecondary: bg, onSurface: Colors.white,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: bg, foregroundColor: Colors.white,
+        elevation: 0, centerTitle: false,
+      ),
+      cardTheme: CardTheme(
+        color: panel, elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: Color(0xFF263744)),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: panel2,
+        labelStyle: const TextStyle(color: muted),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: Color(0xFF304552))),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: Color(0xFF304552))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+          borderSide: const BorderSide(color: aqua, width: 1.4)),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: const Color(0xFF0D151D),
+        indicatorColor: aqua.withOpacity(.15),
+        labelTextStyle: WidgetStateProperty.all(
+          const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+      ),
     ),
     home: const HomePage(),
   );
 }
 
 class LocalData {
-  static const _key = 'team_cerrao_data_v1';
+  static const _key = 'team_cerrao_data_v1'; // Conserva la clave de la versión anterior.
   static Future<Map<String, dynamic>> load() async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getString(_key);
@@ -46,6 +85,7 @@ class HomePage extends StatefulWidget {
   const HomePage({super.key});
   @override State<HomePage> createState() => _HomePageState();
 }
+
 class _HomePageState extends State<HomePage> {
   Map<String,dynamic> data = {'birds': [], 'captures': [], 'pairs': [], 'health': []};
   int tab = 0;
@@ -58,174 +98,484 @@ class _HomePageState extends State<HomePage> {
   List<Map<String,dynamic>> get health => List<Map<String,dynamic>>.from(data['health']);
 
   @override void initState() { super.initState(); _load(); }
-  Future<void> _load() async { data = await LocalData.load(); if(mounted) setState(()=>loading=false); }
-  Future<void> _save() async { await LocalData.save(data); if(mounted) setState((){}); }
+  Future<void> _load() async {
+    data = await LocalData.load();
+    if (mounted) setState(() => loading = false);
+  }
+  Future<void> _save() async { await LocalData.save(data); if (mounted) setState(() {}); }
   String id() => DateTime.now().microsecondsSinceEpoch.toString();
   String birdLabel(Map b) => '${b['name']?.toString().isNotEmpty == true ? b['name'] : 'Sin nombre'} · ${b['ring'] ?? ''}';
   Map<String,dynamic>? birdById(String? value) {
-    for(final b in birds) { if(b['id']==value) return b; } return null;
+    for (final b in birds) { if (b['id'] == value) return b; }
+    return null;
   }
-  Future<String?> choosePhoto({bool video=false}) async {
-    final XFile? f = video ? await picker.pickVideo(source: ImageSource.gallery, maxDuration: const Duration(seconds:30)) : await picker.pickImage(source: ImageSource.gallery, imageQuality: 82, maxWidth: 1600);
-    return f?.path;
+  void snack(String s) => ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(s), behavior: SnackBarBehavior.floating,
+      backgroundColor: panel2));
+
+  // Copia los archivos seleccionados a una carpeta privada y persistente de la app.
+  Future<String?> _keepMedia(String source, String folder) async {
+    try {
+      final root = await getApplicationDocumentsDirectory();
+      final dir = Directory('${root.path}/team_cerrao/$folder');
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final ext = source.contains('.') ? source.substring(source.lastIndexOf('.')) : '';
+      final target = '${dir.path}/${DateTime.now().microsecondsSinceEpoch}$ext';
+      return (await File(source).copy(target)).path;
+    } catch (e) {
+      snack('No se pudo guardar el archivo: $e');
+      return null;
+    }
   }
-  void snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+  Future<String?> choosePhoto() async {
+    final f = await picker.pickImage(source: ImageSource.gallery,
+      imageQuality: 84, maxWidth: 1800);
+    if (f == null) return null;
+    return await _keepMedia(f.path, 'fotos');
+  }
+  Future<String?> chooseVideo() async {
+    final f = await picker.pickVideo(source: ImageSource.gallery,
+      maxDuration: const Duration(seconds: 30));
+    if (f == null) return null;
+    return await _keepMedia(f.path, 'videos');
+  }
 
   @override Widget build(BuildContext context) {
-    final pages = [_birdsPage(), _capturesPage(), _breedingPage(), _treePage(), _healthPage(), _backupPage()];
+    final pages = [_birdsPage(), _capturesPage(), _breedingPage(),
+      _treePage(), _healthPage(), _backupPage()];
     return Scaffold(
-      appBar: AppBar(title: const Column(crossAxisAlignment: CrossAxisAlignment.start, children:[
-        Text('TEAM CERRAO', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.5)),
-        Text('Control de palomas · Encierre', style: TextStyle(fontSize: 11, color: Colors.white70))
-      ])),
-      body: loading ? const Center(child:CircularProgressIndicator()) : IndexedStack(index:tab,children:pages),
-      bottomNavigationBar: NavigationBar(selectedIndex:tab,onDestinationSelected:(v)=>setState(()=>tab=v),
-        destinations: const [
-          NavigationDestination(icon:Icon(Icons.pets_outlined),label:'Palomas'),
-          NavigationDestination(icon:Icon(Icons.camera_alt_outlined),label:'Capturas'),
-          NavigationDestination(icon:Icon(Icons.favorite_outline),label:'Parejas'),
-          NavigationDestination(icon:Icon(Icons.account_tree_outlined),label:'Árbol'),
-          NavigationDestination(icon:Icon(Icons.medical_services_outlined),label:'Salud'),
-          NavigationDestination(icon:Icon(Icons.backup_outlined),label:'Respaldo'),
+      appBar: AppBar(
+        title: const Row(children: [
+          Icon(Icons.hub_rounded, color: gold, size: 25),
+          SizedBox(width: 10),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('TEAM CERRAO', style: TextStyle(fontWeight: FontWeight.w900,
+              letterSpacing: 1.8, fontSize: 17)),
+            Text('CONTROL DE ENCIERRE', style: TextStyle(fontSize: 9,
+              color: aqua, letterSpacing: 2.1, fontWeight: FontWeight.bold)),
+          ]),
         ]),
+        actions: [IconButton(tooltip: 'Resumen', onPressed: () => setState(() => tab = 0),
+          icon: const Icon(Icons.dashboard_customize_outlined, color: gold))],
+      ),
+      body: loading ? const Center(child: CircularProgressIndicator(color: aqua))
+        : IndexedStack(index: tab, children: pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (v) => setState(() => tab = v),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.pets_outlined), selectedIcon: Icon(Icons.pets), label: 'Palomas'),
+          NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'Capturas'),
+          NavigationDestination(icon: Icon(Icons.favorite_outline), label: 'Parejas'),
+          NavigationDestination(icon: Icon(Icons.account_tree_outlined), label: 'Árbol'),
+          NavigationDestination(icon: Icon(Icons.health_and_safety_outlined), label: 'Salud'),
+          NavigationDestination(icon: Icon(Icons.backup_outlined), label: 'Respaldo'),
+        ],
+      ),
     );
   }
 
-  Widget _birdsPage() => ListView(padding:const EdgeInsets.all(14),children:[
-    _heading('Mis palomas', 'Registrar y consultar cada ejemplar', Icons.add, _addBird),
-    if(birds.isEmpty) const _Empty('Todavía no hay palomas. Pulsa Registrar para comenzar.'),
-    for(final sex in ['Macho','Hembra','Sin especificar']) ...[
-      if(birds.any((b)=>(b['sex']??'Sin especificar')==sex))
-        Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text('$sex (${birds.where((b)=>(b['sex']??'Sin especificar')==sex).length})',style:Theme.of(context).textTheme.titleMedium),
-          for(final b in birds.where((b)=>(b['sex']??'Sin especificar')==sex))
-            ListTile(contentPadding:EdgeInsets.zero,leading:_photo(b['photo']),title:Text(birdLabel(b)),subtitle:Text('Color: ${b['color']??'—'}  ·  Nacimiento: ${b['birth']??'—'}'),onTap:()=>_birdDetail(b))
-        ])))
-    ]
+  Widget _sectionTitle(String title, String subtitle, IconData icon, VoidCallback action,
+      {String button = 'Añadir'}) => Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: Row(children: [
+      Container(width: 42, height: 42,
+        decoration: BoxDecoration(color: aqua.withOpacity(.10), borderRadius: BorderRadius.circular(13)),
+        child: Icon(icon, color: aqua)),
+      const SizedBox(width: 11),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+        Text(subtitle, style: const TextStyle(color: muted, fontSize: 11)),
+      ])),
+      FilledButton.tonal(onPressed: action,
+        style: FilledButton.styleFrom(backgroundColor: gold.withOpacity(.15), foregroundColor: gold),
+        child: Text(button)),
+    ]),
+  );
+
+  Widget _stat(String label, String value, IconData icon, Color color) => Container(
+    padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: color.withOpacity(.25))),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Icon(icon, color: color, size: 19),
+      const SizedBox(height: 9),
+      Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+      Text(label, style: const TextStyle(color: muted, fontSize: 10)),
+    ]),
+  );
+
+  Widget _birdsPage() => ListView(padding: const EdgeInsets.fromLTRB(14, 8, 14, 22), children: [
+    Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFF1B3541), Color(0xFF111A22), Color(0xFF171A22)]),
+        border: Border.all(color: aqua.withOpacity(.28)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('CENTRO DE CONTROL', style: TextStyle(color: aqua, fontSize: 10,
+          letterSpacing: 2, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 5),
+        const Text('Tu palomar,\\ntodo bajo control.', style: TextStyle(fontSize: 23,
+          height: 1.1, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 14),
+        Row(children: [
+          Expanded(child: _stat('Palomas', '${birds.length}', Icons.pets, gold)),
+          const SizedBox(width: 8),
+          Expanded(child: _stat('Capturas', '${captures.length}', Icons.center_focus_strong, aqua)),
+          const SizedBox(width: 8),
+          Expanded(child: _stat('Parejas', '${pairs.length}', Icons.favorite, Colors.pinkAccent)),
+        ]),
+      ]),
+    ),
+    const SizedBox(height: 20),
+    _sectionTitle('Mis palomas', 'Fichas individuales y anillas', Icons.pets, _addBird),
+    if (birds.isEmpty) const _Empty('Todavía no hay palomas. Pulsa Añadir para comenzar.'),
+    for (final sex in ['Macho','Hembra','Sin especificar']) ...[
+      if (birds.any((b) => (b['sex'] ?? 'Sin especificar') == sex))
+        _groupCard(sex, birds.where((b) => (b['sex'] ?? 'Sin especificar') == sex).toList()),
+    ],
   ]);
 
-  Widget _heading(String title,String subtitle,IconData icon,VoidCallback action)=>Padding(padding:const EdgeInsets.only(bottom:10),child:Row(children:[
-    Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(title,style:const TextStyle(fontSize:21,fontWeight:FontWeight.bold)),Text(subtitle,style:const TextStyle(color:Colors.black54,fontSize:12))])),
-    FilledButton.icon(onPressed:action,icon:Icon(icon),label:const Text('Añadir'))
-  ]));
-  Widget _photo(String? path)=>CircleAvatar(radius:25,backgroundColor:Colors.black12,backgroundImage:path!=null&&path.isNotEmpty?Image.file(File(path)).image:null,child:path==null||path.isEmpty?const Icon(Icons.pets):null);
+  Widget _groupCard(String sex, List<Map<String,dynamic>> group) => Card(
+    child: Padding(padding: const EdgeInsets.all(12), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(sex.toUpperCase(), style: const TextStyle(color: gold, fontWeight: FontWeight.w800, letterSpacing: 1)),
+          const Spacer(), Text('${group.length} EJEMPLARES', style: const TextStyle(color: muted, fontSize: 10)),
+        ]),
+        const Divider(color: Color(0xFF293B47)),
+        for (final b in group)
+          ListTile(contentPadding: EdgeInsets.zero, leading: _photo(b['photo']),
+            title: Text(birdLabel(b), style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text('Color: ${b['color'] ?? '—'}  ·  Nacimiento: ${b['birth'] ?? '—'}',
+              style: const TextStyle(color: muted, fontSize: 11)),
+            trailing: const Icon(Icons.chevron_right, color: aqua),
+            onTap: () => _birdDetail(b)),
+      ],
+    )),
+  );
+
+  Widget _photo(String? path) {
+    final exists = path != null && path.isNotEmpty && File(path).existsSync();
+    return Container(width: 48, height: 48,
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(14),
+        color: panel2, border: Border.all(color: gold.withOpacity(.35)),
+        image: exists ? DecorationImage(image: FileImage(File(path!)), fit: BoxFit.cover) : null),
+      child: exists ? null : const Icon(Icons.pets, color: gold));
+  }
 
   Future<void> _addBird() async {
-    final ring=TextEditingController(),name=TextEditingController(),color=TextEditingController(),birth=TextEditingController(),origin=TextEditingController(),notes=TextEditingController();
-    String sex='Sin especificar', father='',mother='',photo='';
+    final ring=TextEditingController(), name=TextEditingController(), color=TextEditingController(),
+      birth=TextEditingController(), origin=TextEditingController(), notes=TextEditingController();
+    String sex='Sin especificar', father='', mother='', photo='';
     await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
-      title:const Text('Registrar paloma'),content:SizedBox(width:380,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-        OutlinedButton.icon(onPressed:()async{final p=await choosePhoto();if(p!=null)setD(()=>photo=p);},icon:const Icon(Icons.photo),label:Text(photo.isEmpty?'Añadir foto':'Foto seleccionada')),
-        _field(ring,'Anilla *'),_field(name,'Nombre'),DropdownButtonFormField<String>(value:sex,decoration:const InputDecoration(labelText:'Sexo'),items:['Macho','Hembra','Sin especificar'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),onChanged:(v)=>setD(()=>sex=v!)),
+      backgroundColor: panel, title: const Text('Registrar paloma'),
+      content: SizedBox(width:380,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        OutlinedButton.icon(onPressed:()async{final p=await choosePhoto();if(p!=null)setD(()=>photo=p);},
+          icon:const Icon(Icons.photo,color:aqua),label:Text(photo.isEmpty?'Añadir foto':'Foto guardada')),
+        _field(ring,'Anilla *'),_field(name,'Nombre'),
+        DropdownButtonFormField<String>(value:sex,decoration:const InputDecoration(labelText:'Sexo'),
+          items:['Macho','Hembra','Sin especificar'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),
+          onChanged:(v)=>setD(()=>sex=v!)),
         _field(color,'Color / variedad'),_field(birth,'Fecha de nacimiento (AAAA-MM-DD)'),_field(origin,'Procedencia'),
-        DropdownButtonFormField<String>(value:father,decoration:const InputDecoration(labelText:'Padre'),items:[const DropdownMenuItem(value:'',child:Text('No especificado')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],onChanged:(v)=>setD(()=>father=v??'')),
-        DropdownButtonFormField<String>(value:mother,decoration:const InputDecoration(labelText:'Madre'),items:[const DropdownMenuItem(value:'',child:Text('No especificado')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],onChanged:(v)=>setD(()=>mother=v??'')),
+        DropdownButtonFormField<String>(value:father,decoration:const InputDecoration(labelText:'Padre'),
+          items:[const DropdownMenuItem(value:'',child:Text('No especificado')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],
+          onChanged:(v)=>setD(()=>father=v??'')),
+        DropdownButtonFormField<String>(value:mother,decoration:const InputDecoration(labelText:'Madre'),
+          items:[const DropdownMenuItem(value:'',child:Text('No especificado')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],
+          onChanged:(v)=>setD(()=>mother=v??'')),
         _field(notes,'Observaciones',max:2)
-      ]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),FilledButton(onPressed:()async{
-        if(ring.text.trim().isEmpty){snack('La anilla es obligatoria');return;}
-        if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Esa anilla ya está registrada');return;}
-        data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text.trim(),'sex':sex,'color':color.text,'birth':birth.text,'origin':origin.text,'notes':notes.text,'father':father,'mother':mother,'photo':photo});
-        await _save();if(ctx.mounted)Navigator.pop(ctx);
-      },child:const Text('Guardar'))]
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        FilledButton(onPressed:()async{
+          if(ring.text.trim().isEmpty){snack('La anilla es obligatoria');return;}
+          if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Esa anilla ya está registrada');return;}
+          data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text.trim(),'sex':sex,
+            'color':color.text,'birth':birth.text,'origin':origin.text,'notes':notes.text,
+            'father':father,'mother':mother,'photo':photo});
+          await _save();if(ctx.mounted)Navigator.pop(ctx);
+        },child:const Text('Guardar'))],
     )));
   }
+
   void _birdDetail(Map<String,dynamic> b) {
     final own=captures.where((c)=>c['bird']==b['id']).toList();
-    showModalBottomSheet(context:context,isScrollControlled:true,builder:(ctx)=>Padding(padding:const EdgeInsets.all(18),child:Wrap(children:[
-      Row(children:[_photo(b['photo']),const SizedBox(width:12),Expanded(child:Text(birdLabel(b),style:const TextStyle(fontSize:20,fontWeight:FontWeight.bold)))]),
-      const SizedBox(height:12),Text('Sexo: ${b['sex']}\nColor: ${b['color']}\nNacimiento: ${b['birth']}\nProcedencia: ${b['origin']}\nPadre: ${birdLabel(birdById(b['father'])??{})}\nMadre: ${birdLabel(birdById(b['mother'])??{})}\n\n${b['notes']}'),
-      const SizedBox(height:12),Text('Capturas realizadas: ${own.length}',style:const TextStyle(fontWeight:FontWeight.bold)),
-      for(final c in own) ListTile(leading:_photo(c['photo']),title:Text('Anilla capturada: ${c['ring']}'),subtitle:Text(c['date']??'')),
-      Wrap(spacing:8,children:[
-        FilledButton(onPressed:(){Navigator.pop(ctx);setState(()=>tab=1);_addCapture(preselected:b['id']);},child:const Text('Registrar captura')),
-        TextButton(onPressed:()async{Navigator.pop(ctx);data['birds'].removeWhere((x)=>x['id']==b['id']);await _save();},child:const Text('Eliminar ficha'))
-      ])
-    ])));
+    showModalBottomSheet(context:context,isScrollControlled:true,backgroundColor:panel,
+      builder:(ctx)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:SingleChildScrollView(child:Column(
+        crossAxisAlignment:CrossAxisAlignment.start, children:[
+          Row(children:[_photo(b['photo']),const SizedBox(width:12),Expanded(child:Text(birdLabel(b),
+            style:const TextStyle(fontSize:19,fontWeight:FontWeight.bold)))]),
+          const SizedBox(height:14),
+          Text('Sexo: ${b['sex']}\\nColor: ${b['color']}\\nNacimiento: ${b['birth']}\\nProcedencia: ${b['origin']}\\nPadre: ${birdLabel(birdById(b['father'])??{})}\\nMadre: ${birdLabel(birdById(b['mother'])??{})}\\n\\n${b['notes']}',
+            style:const TextStyle(color:muted,height:1.5)),
+          const SizedBox(height:14),Text('CAPTURAS REALIZADAS: ${own.length}',
+            style:const TextStyle(color:gold,fontWeight:FontWeight.bold)),
+          for(final c in own) ListTile(leading:_photo(c['photo']),
+            title:Text('Anilla capturada: ${c['ring']}'),
+            subtitle:Text(c['date']??'',style:const TextStyle(color:muted)),
+            trailing:(c['video']??'').toString().isNotEmpty
+              ? IconButton(icon:const Icon(Icons.play_circle_fill,color:aqua),onPressed:()=>_playVideo(c['video']))
+              : null),
+          Wrap(spacing:8,children:[
+            FilledButton(onPressed:(){Navigator.pop(ctx);setState(()=>tab=1);_addCapture(preselected:b['id']);},
+              child:const Text('Registrar captura')),
+            TextButton(onPressed:()async{Navigator.pop(ctx);data['birds'].removeWhere((x)=>x['id']==b['id']);await _save();},
+              child:const Text('Eliminar ficha')),
+          ]),
+        ],
+      )))));
   }
 
   Widget _capturesPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _heading('Capturas del año','Registra el encierre de cada paloma',Icons.add_a_photo,()=>_addCapture()),
-    Card(child:Padding(padding:const EdgeInsets.all(12),child:Text('Total de capturas registradas: ${captures.length}',style:const TextStyle(fontWeight:FontWeight.bold)))),
+    _sectionTitle('Capturas','Historial de encierres por ejemplar',Icons.add_a_photo,()=>_addCapture()),
+    Card(child:Padding(padding:const EdgeInsets.all(15),child:Row(children:[
+      const Icon(Icons.insights,color:aqua),const SizedBox(width:10),
+      Expanded(child:Text('TOTAL REGISTRADO',style:const TextStyle(color:muted,fontSize:10,letterSpacing:1))),
+      Text('${captures.length}',style:const TextStyle(fontSize:24,fontWeight:FontWeight.w900,color:gold)),
+    ]))),
     if(captures.isEmpty) const _Empty('Todavía no hay capturas registradas.'),
-    for(final c in captures.reversed) Card(child:ListTile(leading:_photo(c['photo']),title:Text('Anilla capturada: ${c['ring']}'),subtitle:Text('${c['date']} · ${birdLabel(birdById(c['bird'])??{})}'),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:()async{data['captures'].removeWhere((x)=>x['id']==c['id']);await _save();})))
+    for(final c in captures.reversed) Card(child:ListTile(
+      leading:_photo(c['photo']),title:Text('Anilla capturada: ${c['ring']}',
+        style:const TextStyle(fontWeight:FontWeight.bold)),
+      subtitle:Text('${c['date']} · ${birdLabel(birdById(c['bird'])??{})}',
+        style:const TextStyle(color:muted,fontSize:11)),
+      trailing:Row(mainAxisSize:MainAxisSize.min,children:[
+        if((c['video']??'').toString().isNotEmpty)
+          IconButton(tooltip:'Reproducir vídeo',icon:const Icon(Icons.play_circle_fill,color:aqua),
+            onPressed:()=>_playVideo(c['video'])),
+        IconButton(icon:const Icon(Icons.delete_outline,color:muted),onPressed:()async{
+          data['captures'].removeWhere((x)=>x['id']==c['id']);await _save();
+        }),
+      ]),
+    )),
   ]);
+
   Future<void> _addCapture({String? preselected}) async {
     final ring=TextEditingController(),date=TextEditingController(text:DateTime.now().toIso8601String().substring(0,10));
-    String bird=preselected??(birds.isNotEmpty?birds.first['id'].toString():'');String photo='',video='';
-    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(title:const Text('Registrar captura'),content:SizedBox(width:380,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      if(birds.isEmpty) const Text('Primero registra una paloma en Mis palomas.'),
-      DropdownButtonFormField<String>(value:bird.isEmpty?null:bird,decoration:const InputDecoration(labelText:'Paloma que hizo el encierre'),items:birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b)))).toList(),onChanged:(v)=>setD(()=>bird=v??'')),
-      _field(ring,'Anilla de la paloma capturada *'),_field(date,'Fecha (AAAA-MM-DD)'),
-      OutlinedButton.icon(onPressed:()async{final p=await choosePhoto();if(p!=null)setD(()=>photo=p);},icon:const Icon(Icons.photo),label:Text(photo.isEmpty?'Foto de la paloma capturada':'Foto seleccionada')),
-      OutlinedButton.icon(onPressed:()async{final p=await choosePhoto(video:true);if(p!=null)setD(()=>video=p);},icon:const Icon(Icons.videocam),label:Text(video.isEmpty?'Video del encierre (máx. 30 s)':'Video seleccionado')),
-    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),FilledButton(onPressed:()async{if(bird.isEmpty||ring.text.trim().isEmpty||photo.isEmpty){snack('Selecciona la paloma y añade foto y anilla');return;}data['captures'].add({'id':id(),'bird':bird,'ring':ring.text.trim(),'date':date.text,'photo':photo,'video':video});await _save();if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Guardar'))])));
+    String bird=preselected??(birds.isNotEmpty?birds.first['id'].toString():''),photo='',video='';
+    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+      backgroundColor:panel,title:const Text('Registrar captura'),
+      content:SizedBox(width:380,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        if(birds.isEmpty) const Text('Primero registra una paloma en Mis palomas.'),
+        DropdownButtonFormField<String>(value:bird.isEmpty?null:bird,
+          decoration:const InputDecoration(labelText:'Paloma que hizo el encierre'),
+          items:birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b)))).toList(),
+          onChanged:(v)=>setD(()=>bird=v??'')),
+        _field(ring,'Anilla de la paloma capturada *'),_field(date,'Fecha (AAAA-MM-DD)'),
+        OutlinedButton.icon(onPressed:()async{final p=await choosePhoto();if(p!=null)setD(()=>photo=p);},
+          icon:const Icon(Icons.photo,color:aqua),label:Text(photo.isEmpty?'Foto de la paloma capturada':'Foto guardada en el teléfono')),
+        if(photo.isNotEmpty) Padding(padding:const EdgeInsets.all(8),child:ClipRRect(
+          borderRadius:BorderRadius.circular(12),child:Image.file(File(photo),height:100,fit:BoxFit.cover))),
+        OutlinedButton.icon(onPressed:()async{final p=await chooseVideo();if(p!=null)setD(()=>video=p);},
+          icon:const Icon(Icons.videocam,color:aqua),label:Text(video.isEmpty?'Vídeo del encierre (máx. 30 s)':'Vídeo guardado · tocar para vista previa')),
+        if(video.isNotEmpty) TextButton.icon(onPressed:()=>_playVideo(video),
+          icon:const Icon(Icons.play_arrow,color:gold),label:const Text('Probar vídeo')),
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        FilledButton(onPressed:()async{
+          if(bird.isEmpty||ring.text.trim().isEmpty||photo.isEmpty){
+            snack('Selecciona la paloma y añade foto y anilla');return;
+          }
+          data['captures'].add({'id':id(),'bird':bird,'ring':ring.text.trim(),
+            'date':date.text,'photo':photo,'video':video});
+          await _save();if(ctx.mounted)Navigator.pop(ctx);
+        },child:const Text('Guardar captura'))],
+    )));
+  }
+
+  Future<void> _playVideo(String? path) async {
+    if(path==null||path.isEmpty||!File(path).existsSync()){
+      snack('No se encuentra el vídeo guardado.');return;
+    }
+    if(!mounted)return;
+    await showDialog(context:context,builder:(ctx)=>Dialog(
+      backgroundColor:panel,child:Padding(padding:const EdgeInsets.all(12),
+        child:VideoPlayback(path:path)),
+    ));
   }
 
   Widget _breedingPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _heading('Reproducción','Parejas y registro de pichones',Icons.add, _addPair),
+    _sectionTitle('Reproducción','Parejas y registro de pichones',Icons.favorite,_addPair),
     if(pairs.isEmpty) const _Empty('Registra una pareja para comenzar.'),
-    for(final p in pairs) Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text('${birdLabel(birdById(p['male'])??{})} × ${birdLabel(birdById(p['female'])??{})}',style:const TextStyle(fontWeight:FontWeight.bold)),
-      Text('Juntos desde: ${p['date']}'),
-      if((p['notes']??'').toString().isNotEmpty) Text(p['notes']),
-      Align(alignment:Alignment.centerRight,child:FilledButton.tonal(onPressed:()=>_addChick(p),child:const Text('Registrar pichón')))
-    ])))
+    for(final p in pairs) Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(
+      crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text('${birdLabel(birdById(p['male'])??{})} × ${birdLabel(birdById(p['female'])??{})}',
+          style:const TextStyle(fontWeight:FontWeight.bold)),
+        const SizedBox(height:5),Text('Juntos desde: ${p['date']}',style:const TextStyle(color:muted)),
+        if((p['notes']??'').toString().isNotEmpty) Text(p['notes']),
+        Align(alignment:Alignment.centerRight,child:FilledButton.tonal(
+          onPressed:()=>_addChick(p),child:const Text('Registrar pichón'))),
+      ],
+    ))),
   ]);
+
   Future<void> _addPair() async {
-    String male='',female='';final date=TextEditingController(text:DateTime.now().toIso8601String().substring(0,10)),notes=TextEditingController();
-    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(title:const Text('Registrar pareja'),content:SizedBox(width:360,child:Column(mainAxisSize:MainAxisSize.min,children:[
-      DropdownButtonFormField<String>(value:male.isEmpty?null:male,decoration:const InputDecoration(labelText:'Macho'),items:birds.where((b)=>b['sex']!='Hembra').map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b)))).toList(),onChanged:(v)=>setD(()=>male=v??'')),
-      DropdownButtonFormField<String>(value:female.isEmpty?null:female,decoration:const InputDecoration(labelText:'Hembra'),items:birds.where((b)=>b['sex']!='Macho').map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b)))).toList(),onChanged:(v)=>setD(()=>female=v??'')),
-      _field(date,'Fecha en que se echaron juntos'),_field(notes,'Observaciones')
-    ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),FilledButton(onPressed:()async{if(male.isEmpty||female.isEmpty||male==female){snack('Selecciona macho y hembra');return;}data['pairs'].add({'id':id(),'male':male,'female':female,'date':date.text,'notes':notes.text});await _save();if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Guardar'))])));
+    String male='',female='';
+    final date=TextEditingController(text:DateTime.now().toIso8601String().substring(0,10)),notes=TextEditingController();
+    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+      backgroundColor:panel,title:const Text('Registrar pareja'),
+      content:SizedBox(width:360,child:Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(value:male.isEmpty?null:male,decoration:const InputDecoration(labelText:'Macho'),
+          items:birds.where((b)=>b['sex']!='Hembra').map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b)))).toList(),
+          onChanged:(v)=>setD(()=>male=v??'')),
+        DropdownButtonFormField<String>(value:female.isEmpty?null:female,decoration:const InputDecoration(labelText:'Hembra'),
+          items:birds.where((b)=>b['sex']!='Macho').map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b)))).toList(),
+          onChanged:(v)=>setD(()=>female=v??'')),
+        _field(date,'Fecha en que se echaron juntos'),_field(notes,'Observaciones'),
+      ])),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        FilledButton(onPressed:()async{if(male.isEmpty||female.isEmpty||male==female){snack('Selecciona macho y hembra');return;}
+          data['pairs'].add({'id':id(),'male':male,'female':female,'date':date.text,'notes':notes.text});
+          await _save();if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Guardar'))],
+    )));
   }
+
   Future<void> _addChick(Map p) async {
-    final ring=TextEditingController(),name=TextEditingController(),birth=TextEditingController();String sex='Sin especificar',photo='';
-    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(title:const Text('Registrar pichón'),content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      OutlinedButton.icon(onPressed:()async{final x=await choosePhoto();if(x!=null)setD(()=>photo=x);},icon:const Icon(Icons.photo),label:Text(photo.isEmpty?'Foto (opcional)':'Foto seleccionada')),
-      _field(ring,'Anilla *'),_field(name,'Nombre'),_field(birth,'Fecha de nacimiento'),DropdownButtonFormField<String>(value:sex,items:['Macho','Hembra','Sin especificar'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),onChanged:(v)=>setD(()=>sex=v!))
-    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),FilledButton(onPressed:()async{if(ring.text.trim().isEmpty)return; if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Anilla ya registrada');return;}data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text,'sex':sex,'birth':birth.text,'father':p['male'],'mother':p['female'],'photo':photo,'color':'','origin':'','notes':''});await _save();if(ctx.mounted)Navigator.pop(ctx);snack('Pichón añadido a Mis palomas con sus padres vinculados.');},child:const Text('Guardar pichón'))])));
+    final ring=TextEditingController(),name=TextEditingController(),birth=TextEditingController();
+    String sex='Sin especificar',photo='';
+    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+      backgroundColor:panel,title:const Text('Registrar pichón'),
+      content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        OutlinedButton.icon(onPressed:()async{final x=await choosePhoto();if(x!=null)setD(()=>photo=x);},
+          icon:const Icon(Icons.photo,color:aqua),label:Text(photo.isEmpty?'Foto (opcional)':'Foto guardada')),
+        _field(ring,'Anilla *'),_field(name,'Nombre'),_field(birth,'Fecha de nacimiento'),
+        DropdownButtonFormField<String>(value:sex,items:['Macho','Hembra','Sin especificar'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),
+          onChanged:(v)=>setD(()=>sex=v!)),
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        FilledButton(onPressed:()async{if(ring.text.trim().isEmpty)return;
+          if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Anilla ya registrada');return;}
+          data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text,'sex':sex,
+            'birth':birth.text,'father':p['male'],'mother':p['female'],'photo':photo,
+            'color':'','origin':'','notes':''});
+          await _save();if(ctx.mounted)Navigator.pop(ctx);snack('Pichón añadido con sus padres vinculados.');
+        },child:const Text('Guardar pichón'))],
+    )));
   }
 
   Widget _treePage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    const Text('Árbol genealógico',style:TextStyle(fontSize:21,fontWeight:FontWeight.bold)),
+    _sectionTitle('Árbol genealógico','Padres, abuelos y descendientes',Icons.account_tree,()=>setState(()=>tab=0),button:'Ver palomas'),
     if(birds.isEmpty) const _Empty('Registra palomas y sus padres para construir el árbol.'),
-    for(final b in birds) Card(child:ExpansionTile(title:Text(birdLabel(b)),subtitle:Text('Padres y ascendencia registrada'),children:[
-      _ancestor(b['father'],'Padre',0),_ancestor(b['mother'],'Madre',0),
-      for(final child in birds.where((x)=>x['father']==b['id']||x['mother']==b['id'])) ListTile(leading:const Icon(Icons.arrow_downward),title:Text('Descendiente: ${birdLabel(child)}'))
-    ]))
+    for(final b in birds) Card(child:ExpansionTile(
+      title:Text(birdLabel(b),style:const TextStyle(fontWeight:FontWeight.bold)),
+      subtitle:const Text('Ascendencia y descendientes',style:TextStyle(color:muted)),
+      children:[
+        _ancestor(b['father'],'Padre',0),_ancestor(b['mother'],'Madre',0),
+        for(final child in birds.where((x)=>x['father']==b['id']||x['mother']==b['id']))
+          ListTile(leading:const Icon(Icons.south,color:aqua),title:Text('Descendiente: ${birdLabel(child)}')),
+      ],
+    )),
   ]);
   Widget _ancestor(String? bid,String label,int depth){
-    final b=birdById(bid);if(b==null)return ListTile(dense:true,title:Text('$label: No registrado'));
-    return Padding(padding:EdgeInsets.only(left:depth*12.0),child:ExpansionTile(tilePadding:const EdgeInsets.only(left:8),title:Text('$label: ${birdLabel(b)}'),children:depth<2?[_ancestor(b['father'],'Abuelo paterno/materno',depth+1),_ancestor(b['mother'],'Abuela paterna/materna',depth+1)]:[]));
+    final b=birdById(bid);if(b==null)return ListTile(dense:true,title:Text('$label: No registrado',style:const TextStyle(color:muted)));
+    return Padding(padding:EdgeInsets.only(left:depth*12.0),child:ExpansionTile(
+      tilePadding:const EdgeInsets.only(left:8),
+      title:Text('$label: ${birdLabel(b)}'),
+      children:depth<2?[_ancestor(b['father'],'Abuelo',depth+1),_ancestor(b['mother'],'Abuela',depth+1)]:[],
+    ));
   }
 
   Widget _healthPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _heading('Salud y cuidados','Organiza las atenciones del palomar',Icons.add, _addHealth),
+    _sectionTitle('Salud y cuidados','Organiza las atenciones del palomar',Icons.health_and_safety,_addHealth),
     if(health.isEmpty) const _Empty('No hay cuidados registrados.'),
-    for(final h in health) Card(child:ListTile(title:Text(h['type']??''),subtitle:Text('${h['date']} ${h['time']??''}\n${h['bird']==''?'Todo el palomar':birdLabel(birdById(h['bird'])??{})} · ${h['product']??''}'),isThreeLine:true,leading:Icon(h['done']==true?Icons.check_circle:Icons.schedule,color:h['done']==true?Colors.green:null),trailing:PopupMenuButton<String>(onSelected:(v)async{if(v=='toggle')h['done']=!(h['done']==true);else data['health'].removeWhere((x)=>x['id']==h['id']);await _save();},itemBuilder:(_)=>[const PopupMenuItem(value:'toggle',child:Text('Cambiar estado')),const PopupMenuItem(value:'delete',child:Text('Eliminar'))])))
+    for(final h in health) Card(child:ListTile(
+      title:Text(h['type']??''),subtitle:Text('${h['date']} ${h['time']??''}\\n${h['bird']==''?'Todo el palomar':birdLabel(birdById(h['bird'])??{})} · ${h['product']??''}',
+        style:const TextStyle(color:muted,fontSize:11)),
+      isThreeLine:true,leading:Icon(h['done']==true?Icons.check_circle:Icons.schedule,
+        color:h['done']==true?aqua:gold),
+      trailing:PopupMenuButton<String>(onSelected:(v)async{
+        if(v=='toggle')h['done']=!(h['done']==true);else data['health'].removeWhere((x)=>x['id']==h['id']);
+        await _save();
+      },itemBuilder:(_)=>[const PopupMenuItem(value:'toggle',child:Text('Cambiar estado')),
+        const PopupMenuItem(value:'delete',child:Text('Eliminar'))]),
+    )),
   ]);
+
   Future<void> _addHealth() async {
-    final date=TextEditingController(text:DateTime.now().toIso8601String().substring(0,10)),time=TextEditingController(),product=TextEditingController(),notes=TextEditingController(),repeat=TextEditingController();
+    final date=TextEditingController(text:DateTime.now().toIso8601String().substring(0,10)),
+      time=TextEditingController(),product=TextEditingController(),notes=TextEditingController(),repeat=TextEditingController();
     String type='Desparasitación',bird='';
-    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(title:const Text('Añadir cuidado'),content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
-      DropdownButtonFormField<String>(value:type,items:['Desparasitación','Vitaminas','Vacunas','Tratamiento','Revisión','Otro'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),onChanged:(v)=>setD(()=>type=v!)),
-      DropdownButtonFormField<String>(value:bird,decoration:const InputDecoration(labelText:'Asignar a'),items:[const DropdownMenuItem(value:'',child:Text('Todo el palomar')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],onChanged:(v)=>setD(()=>bird=v??'')),
-      _field(date,'Fecha'),_field(time,'Hora'),_field(product,'Producto / medicamento'),_field(repeat,'Repetir cada (días, opcional)'),_field(notes,'Notas',max:2)
-    ]))),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),FilledButton(onPressed:()async{data['health'].add({'id':id(),'type':type,'bird':bird,'date':date.text,'time':time.text,'product':product.text,'repeat':repeat.text,'notes':notes.text,'done':false});await _save();if(ctx.mounted)Navigator.pop(ctx);},child:const Text('Guardar'))])));
+    await showDialog(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,setD)=>AlertDialog(
+      backgroundColor:panel,title:const Text('Añadir cuidado'),
+      content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(value:type,items:['Desparasitación','Vitaminas','Vacunas','Tratamiento','Revisión','Otro'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),
+          onChanged:(v)=>setD(()=>type=v!)),
+        DropdownButtonFormField<String>(value:bird,decoration:const InputDecoration(labelText:'Asignar a'),
+          items:[const DropdownMenuItem(value:'',child:Text('Todo el palomar')),...birds.map((b)=>DropdownMenuItem(value:b['id'].toString(),child:Text(birdLabel(b))))],
+          onChanged:(v)=>setD(()=>bird=v??'')),
+        _field(date,'Fecha'),_field(time,'Hora'),_field(product,'Producto / medicamento'),
+        _field(repeat,'Repetir cada (días, opcional)'),_field(notes,'Notas',max:2),
+      ]))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
+        FilledButton(onPressed:()async{data['health'].add({'id':id(),'type':type,'bird':bird,
+          'date':date.text,'time':time.text,'product':product.text,'repeat':repeat.text,
+          'notes':notes.text,'done':false});await _save();if(ctx.mounted)Navigator.pop(ctx);},
+          child:const Text('Guardar'))],
+    )));
   }
 
   Widget _backupPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    const Text('Respaldo de datos',style:TextStyle(fontSize:21,fontWeight:FontWeight.bold)),
-    const Card(child:Padding(padding:EdgeInsets.all(14),child:Text('Los registros se guardan en este teléfono. Exporta periódicamente una copia para proteger tus datos. Esta versión inicial ofrece respaldo en el almacenamiento local; la función de compartir/recuperar archivo se añadirá en la siguiente etapa.'))),
-    Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(children:[
-      Text('Palomas: ${birds.length}  ·  Capturas: ${captures.length}  ·  Parejas: ${pairs.length}  ·  Cuidados: ${health.length}'),
-      const SizedBox(height:10),FilledButton.icon(onPressed:()=>snack('Los datos se guardan automáticamente en este dispositivo.'),icon:const Icon(Icons.check),label:const Text('Guardado automático activado'))
-    ])))
+    _sectionTitle('Respaldo de datos','Protección de tus registros',Icons.backup,()=>snack('El respaldo exportable se añadirá en una siguiente mejora.'),button:'Información'),
+    Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      const Icon(Icons.shield_outlined,color:aqua,size:30),
+      const SizedBox(height:10),
+      const Text('Almacenamiento local',style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),
+      const SizedBox(height:6),
+      const Text('Los registros se guardan en este teléfono. Las nuevas fotos y vídeos se copian al almacenamiento privado de TEAM CERRAO.',
+        style:TextStyle(color:muted,height:1.4)),
+      const Divider(height:24),
+      Text('Palomas: ${birds.length}  ·  Capturas: ${captures.length}\\nParejas: ${pairs.length}  ·  Cuidados: ${health.length}',
+        style:const TextStyle(color:gold,fontWeight:FontWeight.bold)),
+      const SizedBox(height:10),
+      const Text('Importante: antes de cambiar de teléfono, necesitaremos incorporar una función de exportación y recuperación de copias que incluya también las fotos y vídeos.',
+        style:TextStyle(color:muted,fontSize:11)),
+    ]))),
   ]);
 }
 
-Widget _field(TextEditingController c,String label,{int max=1})=>Padding(padding:const EdgeInsets.only(top:6),child:TextField(controller:c,maxLines:max,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder(),isDense:true)));
-class _Empty extends StatelessWidget { final String text; const _Empty(this.text); @override Widget build(BuildContext context)=>Card(child:Padding(padding:const EdgeInsets.all(24),child:Center(child:Text(text,textAlign:TextAlign.center,style:const TextStyle(color:Colors.black54))))); }
+class VideoPlayback extends StatefulWidget {
+  final String path;
+  const VideoPlayback({super.key,required this.path});
+  @override State<VideoPlayback> createState()=>_VideoPlaybackState();
+}
+class _VideoPlaybackState extends State<VideoPlayback> {
+  late final VideoPlayerController controller;
+  bool failed=false;
+  @override void initState(){
+    super.initState();
+    controller=VideoPlayerController.file(File(widget.path))
+      ..initialize().then((_){if(mounted)setState((){});}).catchError((_){if(mounted)setState(()=>failed=true);});
+  }
+  @override void dispose(){controller.dispose();super.dispose();}
+  @override Widget build(BuildContext context){
+    if(failed)return const Padding(padding:EdgeInsets.all(24),child:Text('No se pudo abrir este vídeo.'));
+    if(!controller.value.isInitialized)return const SizedBox(height:180,child:Center(child:CircularProgressIndicator(color:aqua)));
+    return Column(mainAxisSize:MainAxisSize.min,children:[
+      ClipRRect(borderRadius:BorderRadius.circular(12),child:AspectRatio(
+        aspectRatio:controller.value.aspectRatio,child:VideoPlayer(controller))),
+      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+        IconButton(icon:Icon(controller.value.isPlaying?Icons.pause_circle:Icons.play_circle,
+          color:aqua,size:38),onPressed:()=>setState(()=>controller.value.isPlaying?controller.pause():controller.play())),
+        IconButton(icon:const Icon(Icons.replay,color:gold),onPressed:()=>controller.seekTo(Duration.zero)),
+        IconButton(icon:const Icon(Icons.close),onPressed:()=>Navigator.pop(context)),
+      ]),
+      VideoProgressIndicator(controller,allowScrubbing:true,padding:const EdgeInsets.symmetric(vertical:8)),
+    ]);
+  }
+}
 
-// Uses dart:io File without exposing a platform-specific UI dependency.
+Widget _field(TextEditingController c,String label,{int max=1})=>Padding(
+  padding:const EdgeInsets.only(top:7),
+  child:TextField(controller:c,maxLines:max,decoration:InputDecoration(labelText:label,isDense:true)));
+class _Empty extends StatelessWidget {
+  final String text;
+  const _Empty(this.text);
+  @override Widget build(BuildContext context)=>Card(child:Padding(
+    padding:const EdgeInsets.all(24),child:Center(child:Column(children:[
+      const Icon(Icons.inbox_outlined,color:gold,size:30),const SizedBox(height:8),
+      Text(text,textAlign:TextAlign.center,style:const TextStyle(color:muted)),
+    ]))));
+}
