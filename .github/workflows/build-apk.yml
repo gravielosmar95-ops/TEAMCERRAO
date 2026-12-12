@@ -72,12 +72,15 @@ jobs:
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           m = manifest.read_text()
 
-          perms = """
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-          """
-          if "android.permission.POST_NOTIFICATIONS" not in m:
-              m = m.replace("<application", perms + "\n    <application", 1)
+          perms = [
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.SCHEDULE_EXACT_ALARM",
+          ]
+          for permission in perms:
+              tag = f'<uses-permission android:name="{permission}"/>'
+              if permission not in m:
+                  m = m.replace("<application", "    " + tag + "\\n    <application", 1)
 
           receivers = """
               <receiver android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" android:exported="false"/>
