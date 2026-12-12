@@ -104,7 +104,7 @@ class _HomePageState extends State<HomePage> {
   final FlutterLocalNotificationsPlugin notifications = FlutterLocalNotificationsPlugin();
   DateTime selectedAgendaDate = DateTime.now();
 
-  @override void initState() { super.initState(); _load(); _initAgendaNotifications(); }
+  @override void initState() { super.initState(); _load(); }
 
   Future<void> _initAgendaNotifications() async {
     tzdata.initializeTimeZones();
@@ -115,29 +115,61 @@ class _HomePageState extends State<HomePage> {
     await notifications.initialize(settings);
     final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     await android?.requestNotificationsPermission();
+    // Android 12+ exige permiso especial para alarmas exactas.
+    await android?.requestExactAlarmsPermission();
   }
 
+  int _agendaNotificationId(Map<String,dynamic> item) =>
+      int.parse(item['id'].toString()) % 2147483647;
+
   Future<void> _scheduleAgendaAlarm(Map<String,dynamic> item) async {
-    if (item['alarm'] != true) return;
+    final notificationId = _agendaNotificationId(item);
+    if (item['alarm'] != true || item['done'] == true) {
+      await notifications.cancel(notificationId);
+      return;
+    }
     final date = DateTime.tryParse('${item['date']} ${item['time']}');
-    if (date == null || !date.isAfter(DateTime.now())) return;
+    if (date == null || !date.isAfter(DateTime.now())) {
+      await notifications.cancel(notificationId);
+      return;
+    }
     final when = tz.TZDateTime.from(date, tz.local);
     await notifications.zonedSchedule(
-      (int.parse(item['id'].toString()) % 2147483647),
-      'TEAM CERRAO · ${item['title']}',
+      notificationId,
+      'PALOMERO QBANO · ${item['title']}',
       (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
       when,
       const NotificationDetails(android: AndroidNotificationDetails(
-        'team_cerrao_agenda', 'Almanaque TEAM CERRAO',
-        channelDescription: 'Avisos y recordatorios del palomar',
-        importance: Importance.max, priority: Priority.high)),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
+        'palomero_qbano_alarm_v2', 'Alarmas de PALOMERO QBANO',
+        channelDescription: 'Alarmas exactas del almanaque del palomar',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        playSound: true,
+        enableVibration: true,
+        autoCancel: true)),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
+  }
+
+  Future<void> _restoreAgendaAlarms() async {
+    for (final item in agenda) {
+      if (item['done'] != true && item['alarm'] == true) {
+        try {
+          await _scheduleAgendaAlarm(item);
+        } catch (e) {
+          debugPrint('No se pudo restaurar la alarma ${item['id']}: $e');
+        }
+      }
+    }
   }
 
   Future<void> _load() async {
+    await _initAgendaNotifications();
     data = await LocalData.load();
     if (mounted) setState(() => loading = false);
+    await _restoreAgendaAlarms();
   }
   Future<void> _save() async { await LocalData.save(data); if (mounted) setState(() {}); }
   String id() => DateTime.now().microsecondsSinceEpoch.toString();
@@ -508,13 +540,56 @@ uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.abs
     )),
   );
 
+  Future<void> _showPhoto(String path) async {
+    if (!File(path).existsSync() || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black.withOpacity(.96),
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: SafeArea(child: Stack(children: [
+          Positioned.fill(
+            child: Center(child: InteractiveViewer(
+              minScale: 0.7, maxScale: 5,
+              child: Image.file(File(path), fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: muted, size: 48)),
+            )),
+          ),
+          Positioned(top: 8, right: 8, child: IconButton.filled(
+            style: IconButton.styleFrom(backgroundColor: panel2),
+            tooltip: 'Cerrar fotografía',
+            onPressed: () => Navigator.pop(ctx),
+            icon: const Icon(Icons.close, color: Colors.white),
+          )),
+        ])),
+      ),
+    );
+  }
+
   Widget _photo(String? path) {
     final exists = path != null && path.isNotEmpty && File(path).existsSync();
-    return Container(width: 48, height: 48,
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(14),
-        color: panel2, border: Border.all(color: gold.withOpacity(.35)),
-        image: exists ? DecorationImage(image: FileImage(File(path!)), fit: BoxFit.cover) : null),
-      child: exists ? null : const Icon(Icons.pets, color: gold));
+    return GestureDetector(
+      onTap: exists ? () => _showPhoto(path!) : null,
+      child: Container(width: 48, height: 48,
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(14),
+          color: panel2, border: Border.all(color: gold.withOpacity(.35)),
+          image: exists ? DecorationImage(image: FileImage(File(path!)), fit: BoxFit.cover) : null),
+        child: exists ? null : const Icon(Icons.pets, color: gold)),
+    );
+  }
+
+  Widget _photoPreview(String? path, {double height = 110, double? width}) {
+    final exists = path != null && path.isNotEmpty && File(path).existsSync();
+    if (!exists) return const SizedBox.shrink();
+    return GestureDetector(
+      onTap: () => _showPhoto(path!),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.file(File(path!), height: height, width: width,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: muted)),
+      ),
+    );
   }
 
   Future<void> _addBird() async {
@@ -592,13 +667,7 @@ uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.abs
                   if (photo.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.all(8),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: Image.file(
-                          File(photo), height: 110, width: 140, fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, color: muted),
-                        ),
-                      ),
+                      child: _photoPreview(photo, height: 110, width: 140),
                     ),
                   _field(ring, 'Anilla *'),
                   _field(name, 'Nombre'),
@@ -793,8 +862,8 @@ uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.abs
         _field(ring,'Anilla de la paloma capturada *'),_field(date,'Fecha (AAAA-MM-DD)'),
         OutlinedButton.icon(onPressed:()async{final p=await choosePhoto();if(p!=null)setD(()=>photo=p);},
           icon:const Icon(Icons.photo,color:aqua),label:Text(photo.isEmpty?'Foto de la paloma capturada':'Foto guardada en el teléfono')),
-        if(photo.isNotEmpty) Padding(padding:const EdgeInsets.all(8),child:ClipRRect(
-          borderRadius:BorderRadius.circular(12),child:Image.file(File(photo),height:100,fit:BoxFit.cover))),
+        if(photo.isNotEmpty) Padding(padding:const EdgeInsets.all(8),
+          child:_photoPreview(photo,height:100)),
         OutlinedButton.icon(onPressed:()async{final p=await chooseVideo();if(p!=null)setD(()=>video=p);},
           icon:const Icon(Icons.videocam,color:aqua),label:Text(video.isEmpty?'Vídeo del encierre (máx. 30 s)':'Vídeo guardado · tocar para vista previa')),
         if(video.isNotEmpty) TextButton.icon(onPressed:()=>_playVideo(video),
@@ -986,7 +1055,15 @@ uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.abs
     subtitle:Text('${a['date']??''} · ${a['time']??'Sin hora'}${(a['notes']??'').toString().isEmpty?'':'\n${a['notes']}'}',style:const TextStyle(color:muted,fontSize:11)),
     isThreeLine:(a['notes']??'').toString().isNotEmpty,
     trailing:PopupMenuButton<String>(onSelected:(v)async{
-      if(v=='done') {a['done']=!(a['done']==true); if(a['done']==true) await notifications.cancel(int.parse(a['id'].toString()) % 2147483647);}
+      if(v=='done') {
+        a['done']=!(a['done']==true);
+        if(a['done']==true) {
+          await notifications.cancel(_agendaNotificationId(a));
+        } else {
+          try { await _scheduleAgendaAlarm(a); }
+          catch(e) { snack('No se pudo reactivar la alarma: $e'); }
+        }
+      }
       if(v=='delete') {await notifications.cancel(int.parse(a['id'].toString()) % 2147483647);data['agenda'].removeWhere((x)=>x['id']==a['id']);}
       await _save();
     },itemBuilder:(_)=>[PopupMenuItem(value:'done',child:Text(a['done']==true?'Marcar pendiente':'Marcar realizada')),const PopupMenuItem(value:'delete',child:Text('Eliminar'))]),
