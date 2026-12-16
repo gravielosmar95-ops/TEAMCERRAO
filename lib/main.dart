@@ -136,11 +136,11 @@ class _HomePageState extends State<HomePage> {
     final when = tz.TZDateTime.from(date, tz.local);
     await notifications.zonedSchedule(
       notificationId,
-      'PALOMERO QBANO · ${item['title']}',
+      'TEAM CERRAO · ${item['title']}',
       (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
       when,
       const NotificationDetails(android: AndroidNotificationDetails(
-        'palomero_qbano_alarm_v2', 'Alarmas de PALOMERO QBANO',
+        'team_cerrao_alarm_v1', 'Alarmas de TEAM CERRAO',
         channelDescription: 'Alarmas exactas del almanaque del palomar',
         importance: Importance.max,
         priority: Priority.max,
