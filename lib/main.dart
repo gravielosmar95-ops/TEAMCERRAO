@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -108,15 +109,27 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _initAgendaNotifications() async {
     tzdata.initializeTimeZones();
-    // DateTime.parse interpreta la fecha/hora usando la zona local del teléfono.
-    // TZDateTime.from conserva ese instante; no se fuerza una zona horaria externa.
+    // La librería timezone arranca en UTC: hay que cargar la zona IANA real
+    // del teléfono para que la hora elegida en el calendario sea la hora local.
+    try {
+      final localTimeZone = await FlutterTimezone.getLocalTimezone();
+      tz.setLocalLocation(tz.getLocation(localTimeZone));
+      debugPrint('Zona horaria de alarmas: $localTimeZone');
+    } catch (e) {
+      debugPrint('No se pudo detectar la zona horaria del teléfono: $e');
+      rethrow;
+    }
     const settings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'));
     await notifications.initialize(settings);
     final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    await android?.requestNotificationsPermission();
-    // Android 12+ exige permiso especial para alarmas exactas.
-    await android?.requestExactAlarmsPermission();
+    try {
+      await android?.requestNotificationsPermission();
+      // Android 12+ exige permiso especial para alarmas exactas.
+      await android?.requestExactAlarmsPermission();
+    } catch (e) {
+      debugPrint('No se pudieron solicitar permisos de alarmas: $e');
+    }
   }
 
   int _agendaNotificationId(Map<String,dynamic> item) =>
@@ -140,7 +153,7 @@ class _HomePageState extends State<HomePage> {
       (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
       when,
       const NotificationDetails(android: AndroidNotificationDetails(
-        'team_cerrao_alarm_v3', 'Alarmas de TEAM CERRAO',
+        'team_cerrao_alarm_v4', 'Alarmas de TEAM CERRAO',
         channelDescription: 'Alarmas de recordatorios del calendario de TEAM CERRAO',
         importance: Importance.max,
         priority: Priority.max,
