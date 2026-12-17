@@ -282,13 +282,13 @@ class _HomePageState extends State<HomePage> {
       _breedingPage(), _treePage(), _agendaPage(), _backupPage(), _statsPage()];
     return Scaffold(
       appBar: AppBar(
-        title: const Row(children: [
-          Icon(Icons.hub_rounded, color: gold, size: 25),
+        title: Row(children: [
+          const Icon(Icons.hub_rounded, color: gold, size: 25),
           SizedBox(width: 10),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(palomarName, style: TextStyle(fontWeight: FontWeight.w900,
+            Text(palomarName, style: const TextStyle(fontWeight: FontWeight.w900,
               letterSpacing: 1.8, fontSize: 17)),
-            Text('CONTROL DE ENCIERRE', style: TextStyle(fontSize: 9,
+            const Text('CONTROL DE ENCIERRE', style: TextStyle(fontSize: 9,
               color: aqua, letterSpacing: 2.1, fontWeight: FontWeight.bold)),
           ]),
         ]),
