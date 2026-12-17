@@ -507,26 +507,44 @@ class _HomePageState extends State<HomePage> {
         : birdFilter == 'Hembra' ? const Color(0xFFFF72B6) : const Color(0xFFFFD34E);
     final filterIcon = birdFilter == 'Macho' ? Icons.male
         : birdFilter == 'Hembra' ? Icons.female : Icons.egg_alt;
+    final maleCount = birds.where((b) => b['sex'] == 'Macho' && !_isChick(b)).length;
+    final femaleCount = birds.where((b) => b['sex'] == 'Hembra' && !_isChick(b)).length;
+    final chickCount = birds.where((b) => _isChick(b)).length;
+
     return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 90), children: [
-      _sectionTitle('PALOMAS', 'Ejemplares, grupos y reproducción', Icons.pets, _addBird),
+      _sectionTitle('PALOMAS', 'Organiza tus ejemplares por categoría', Icons.pets, _addBird),
+      const SizedBox(height: 8),
+      SizedBox(width: double.infinity, child: FilledButton.icon(
+        onPressed: _addBird,
+        icon: const Icon(Icons.add_circle_outline),
+        label: const Text('REGISTRAR NUEVA PALOMA'),
+        style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: Colors.black,
+          padding: const EdgeInsets.symmetric(vertical: 15),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+      )),
+      const SizedBox(height: 16),
+      const Text('MIS EJEMPLARES', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+      const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF))),
-        const SizedBox(width: 7),
-        Expanded(child: _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6))),
-        const SizedBox(width: 7),
-        Expanded(child: _sexFilterButton('Pichones', Icons.egg_alt, const Color(0xFFFFD34E))),
+        Expanded(child: _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF), maleCount)),
+        const SizedBox(width: 9),
+        Expanded(child: _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6), femaleCount)),
       ]),
-      const SizedBox(height: 10),
+      const SizedBox(height: 9),
+      _sexFilterButton('Pichones', Icons.egg_alt, const Color(0xFFFFD34E), chickCount),
+      const SizedBox(height: 14),
+      const Text('REPRODUCCIÓN', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+      const SizedBox(height: 8),
       SizedBox(width: double.infinity, child: OutlinedButton.icon(
         onPressed: () => _goTo(3),
         icon: const Icon(Icons.favorite_rounded, color: Color(0xFFFF7A9E)),
         label: const Text('PAREJAS Y REPRODUCCIÓN'),
         style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
           side: const BorderSide(color: Color(0xFFFF7A9E), width: 1.2),
-          padding: const EdgeInsets.symmetric(vertical: 14),
+          padding: const EdgeInsets.symmetric(vertical: 15),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
       )),
-      const SizedBox(height: 12),
+      const SizedBox(height: 16),
       Container(padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
           border: Border.all(color: filterColor, width: 1.2)),
@@ -540,24 +558,36 @@ class _HomePageState extends State<HomePage> {
         ? 'No hay pichones menores de nueve meses registrados.'
         : 'Todavía no hay ejemplares en este grupo.'),
       if (visibleBirds.isNotEmpty) _groupCard(birdFilter, visibleBirds),
-      const SizedBox(height: 8),
-      OutlinedButton.icon(onPressed: _addBird,
-        icon: const Icon(Icons.add, color: gold), label: const Text('REGISTRAR NUEVA PALOMA')),
     ]);
   }
 
-  Widget _sexFilterButton(String sex, IconData icon, Color color) => InkWell(
+  Widget _sexFilterButton(String sex, IconData icon, Color color, int count) => InkWell(
     onTap: () => setState(() => birdFilter = sex),
     borderRadius: BorderRadius.circular(15),
-    child: Container(padding: const EdgeInsets.symmetric(vertical: 15),
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
       decoration: BoxDecoration(
-        color: birdFilter == sex ? color.withOpacity(.22) : panel,
+        color: birdFilter == sex ? color.withOpacity(.18) : panel,
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: birdFilter == sex ? color : color.withOpacity(.35), width: birdFilter == sex ? 2 : 1)),
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, color: color, size: 25), const SizedBox(height: 6),
-        FittedBox(fit: BoxFit.scaleDown, child: Text(sex == 'Pichones' ? 'PICHONES' : sex.toUpperCase() + 'S', style: TextStyle(color: color, fontWeight: FontWeight.w900, letterSpacing: .5, fontSize: 11))),
-      ])),
+        border: Border.all(color: birdFilter == sex ? color : color.withOpacity(.35),
+          width: birdFilter == sex ? 2 : 1),
+      ),
+      child: Row(children: [
+        Container(width: 42, height: 42,
+          decoration: BoxDecoration(color: color.withOpacity(.16), borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, color: color, size: 25)),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(sex == 'Pichones' ? 'PICHONES' : sex.toUpperCase() + 'S',
+            style: TextStyle(color: color, fontWeight: FontWeight.w900, letterSpacing: .7, fontSize: 12)),
+          const SizedBox(height: 3),
+          Text('$count ejemplares', style: const TextStyle(color: muted, fontSize: 10)),
+        ])),
+        Icon(birdFilter == sex ? Icons.check_circle : Icons.chevron_right,
+          color: birdFilter == sex ? color : muted, size: 20),
+      ]),
+    ),
   );
 
   Widget _groupCard(String sex, List<Map<String,dynamic>> group) => Card(
