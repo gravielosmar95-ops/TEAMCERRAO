@@ -310,7 +310,7 @@ class _HomePageState extends State<HomePage> {
           NavigationDestination(icon: Icon(Icons.pets_outlined), selectedIcon: Icon(Icons.pets), label: 'PALOMAS'),
           NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'CAPTURAS'),
           NavigationDestination(icon: Icon(Icons.favorite_outline_rounded), selectedIcon: Icon(Icons.favorite_rounded), label: 'PAREJAS'),
-          NavigationDestination(icon: Icon(Icons.settings_rounded), selectedIcon: Icon(Icons.settings), label: 'CONFIGURACIÓN'),
+          NavigationDestination(icon: Icon(Icons.settings_rounded), selectedIcon: Icon(Icons.settings), label: 'AJUSTES'),
         ],
       ),
     );
@@ -429,15 +429,6 @@ class _HomePageState extends State<HomePage> {
         ),
         const SizedBox(height: 22),
         _monthlyCapturesCard(year: DateTime.now().year, total: yearCaptures),
-        const SizedBox(height: 18),
-        _statsPage(),
-        const SizedBox(height: 12),
-        SizedBox(width: double.infinity, child: OutlinedButton.icon(
-          onPressed: () => _goTo(5), icon: const Icon(Icons.alarm_rounded, color: gold),
-          label: const Text('ALARMAS Y RECORDATORIOS'),
-          style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
-            side: BorderSide(color: gold.withOpacity(.55)), padding: const EdgeInsets.symmetric(vertical: 15)),
-        )),
       ],
     );
   }
@@ -549,8 +540,40 @@ class _HomePageState extends State<HomePage> {
     ]);
   }
 
+  Widget _birdCategoryPage(String sex) {
+    final group = sex == 'Pichones'
+        ? birds.where((b) => _isChick(b)).toList()
+        : birds.where((b) => b['sex'] == sex && !_isChick(b)).toList();
+    final color = sex == 'Macho' ? const Color(0xFF168CFF)
+        : sex == 'Hembra' ? const Color(0xFFFF72B6) : const Color(0xFFFFD34E);
+    return ListView(padding: const EdgeInsets.all(14), children: [
+      Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
+        color: panel, borderRadius: BorderRadius.circular(15),
+        border: Border.all(color: color.withOpacity(.55))),
+        child: Row(children: [
+          Icon(sex == 'Macho' ? Icons.male : sex == 'Hembra' ? Icons.female : Icons.egg_alt,
+            color: color, size: 28),
+          const SizedBox(width: 10),
+          Expanded(child: Text('${group.length} ejemplares registrados',
+            style: const TextStyle(fontWeight: FontWeight.w800))),
+        ])),
+      const SizedBox(height: 12),
+      FilledButton.icon(onPressed: _addBird, icon: const Icon(Icons.add),
+        label: const Text('REGISTRAR EJEMPLAR')),
+      const SizedBox(height: 10),
+      if (group.isEmpty) const _Empty('Todavía no hay ejemplares en esta categoría.'),
+      if (group.isNotEmpty) _groupCard(sex, group),
+    ]);
+  }
+
   Widget _sexFilterButton(String sex, IconData icon, Color color, int count) => InkWell(
-    onTap: () => setState(() => birdFilter = sex),
+    onTap: () {
+      setState(() => birdFilter = sex);
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(
+        appBar: AppBar(title: Text(sex == 'Pichones' ? 'PICHONES' : '${sex.toUpperCase()}S')),
+        body: _birdCategoryPage(sex),
+      )));
+    },
     borderRadius: BorderRadius.circular(15),
     child: Container(
       width: double.infinity,
@@ -1039,29 +1062,87 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _breedingPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _sectionTitle('Reproducción','Parejas y registro de pichones',Icons.favorite,_addPair),
+    _sectionTitle('PAREJAS','Parejas conformadas y reproducción',Icons.favorite,_addPair),
     if(pairs.isEmpty) const _Empty('Registra una pareja para comenzar.'),
-    for(final p in pairs) Card(child:Padding(padding:const EdgeInsets.all(14),child:Column(
-      crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text('${birdLabel(birdById(p['male'])??{})} × ${birdLabel(birdById(p['female'])??{})}',
-          style:const TextStyle(fontWeight:FontWeight.bold)),
-        const SizedBox(height:5),Text('Juntos desde: ${p['date']}',style:const TextStyle(color:muted)),
-        if((p['notes']??'').toString().isNotEmpty) Text(p['notes']),
-        Align(alignment:Alignment.centerRight,child:FilledButton.tonal(
-          onPressed:()=>_addChick(p),child:const Text('Registrar pichón'))),
-      ],
-    ))),
-    const SizedBox(height:18),
-    const Text('ÁRBOL GENEALÓGICO', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
-    const SizedBox(height:8),
-    for(final b in birds) Card(child:ExpansionTile(
-      leading:_photo(b['photo']), title:Text(birdLabel(b),style:const TextStyle(fontWeight:FontWeight.bold)),
-      subtitle:const Text('Padres y descendencia',style:TextStyle(color:muted,fontSize:11)),
-      children:[_ancestor(b['father'],'Padre',0),_ancestor(b['mother'],'Madre',0),
-        for(final child in birds.where((x)=>x['father']==b['id']||x['mother']==b['id']))
-          ListTile(leading:const Icon(Icons.south,color:aqua),title:Text('Descendiente: ${birdLabel(child)}'))],
-    )),
+    for(final p in pairs) Builder(builder: (context) {
+      final male = birdById(p['male']);
+      final female = birdById(p['female']);
+      return Card(child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _openPairDetail(p),
+        child: Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+          Row(children: [
+            Expanded(child: Column(children: [
+              _photoPreview(male?['photo'], height: 88, width: 100),
+              const SizedBox(height: 5),
+              Text(male == null ? 'Macho no disponible' : birdLabel(male),
+                textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+              const Text('MACHO', style: TextStyle(color: Color(0xFF168CFF), fontSize: 10)),
+            ])),
+            const Icon(Icons.favorite, color: gold, size: 25),
+            Expanded(child: Column(children: [
+              _photoPreview(female?['photo'], height: 88, width: 100),
+              const SizedBox(height: 5),
+              Text(female == null ? 'Hembra no disponible' : birdLabel(female),
+                textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.bold)),
+              const Text('HEMBRA', style: TextStyle(color: Color(0xFFFF72B6), fontSize: 10)),
+            ])),
+          ]),
+          const SizedBox(height: 8),
+          Text('Desde: ${p['date'] ?? '—'}', style: const TextStyle(color: muted, fontSize: 11)),
+          Row(children: [
+            Expanded(child: Text('Toca para ver fichas y pedigrí', style: const TextStyle(color: muted, fontSize: 10))),
+            TextButton(onPressed: () => _addChick(p), child: const Text('Registrar pichón')),
+            const Icon(Icons.chevron_right, color: aqua),
+          ]),
+        ])),
+      ));
+    }),
   ]);
+
+  void _openPairDetail(Map<String,dynamic> pair) {
+    final male = birdById(pair['male']);
+    final female = birdById(pair['female']);
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(
+      appBar: AppBar(title: const Text('DETALLE DE LA PAREJA')),
+      body: ListView(padding: const EdgeInsets.all(14), children: [
+        _pairBirdDetail(male, 'MACHO', 'Padre', 'Madre'),
+        const SizedBox(height: 14),
+        _pairBirdDetail(female, 'HEMBRA', 'Padre', 'Madre'),
+        const SizedBox(height: 14),
+        Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('REPRODUCCIÓN', style: TextStyle(color: gold, fontWeight: FontWeight.w900)),
+            const SizedBox(height: 6),
+            Text('Fecha de anidamiento: ${pair['date'] ?? '—'}'),
+            if ((pair['notes'] ?? '').toString().isNotEmpty) Text('Notas: ${pair['notes']}'),
+            const SizedBox(height: 8),
+            FilledButton.icon(onPressed: () => _addChick(pair),
+              icon: const Icon(Icons.egg_alt), label: const Text('REGISTRAR PICHÓN')),
+          ],
+        ))),
+      ]),
+    )));
+  }
+
+  Widget _pairBirdDetail(Map<String,dynamic>? bird, String sex, String fatherLabel, String motherLabel) {
+    if (bird == null) return const _Empty('No se encontró este ejemplar.');
+    return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(sex, style: const TextStyle(color: gold, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        Center(child: _photoPreview(bird['photo'], height: 170, width: 220)),
+        const SizedBox(height: 8),
+        Text(birdLabel(bird), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+        Text('Anilla: ${bird['ring'] ?? '—'} · Color: ${bird['color'] ?? '—'}'),
+        Text('Nacimiento: ${bird['birth'] ?? '—'} · Procedencia: ${bird['origin'] ?? '—'}'),
+        const Divider(height: 22),
+        const Text('PEDIGRÍ · ASCENDENCIA', style: TextStyle(color: aqua, fontWeight: FontWeight.w900)),
+        _ancestor(bird['father'], fatherLabel, 0),
+        _ancestor(bird['mother'], motherLabel, 0),
+      ],
+    )));
+  }
 
   Future<void> _addPair() async {
     String male='',female='';
@@ -1471,7 +1552,11 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _backupPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _sectionTitle('CONFIGURACIÓN','Personaliza y protege tu palomar',Icons.settings_rounded,_editPalomarSettings,button:'Editar'),
+    _sectionTitle('AJUSTES','Preferencias y herramientas del palomar',Icons.settings_rounded,_editPalomarSettings,button:'Editar'),
+    Card(child: ListTile(leading: const Icon(Icons.alarm_rounded, color: gold, size: 28),
+      title: const Text('ALARMAS', style: TextStyle(fontWeight: FontWeight.w900)),
+      subtitle: const Text('Abrir calendario y programar alarmas del teléfono'),
+      trailing: const Icon(Icons.chevron_right, color: aqua), onTap: () => _goTo(5))),
     Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       const Text('IDENTIDAD DEL PALOMAR',style:TextStyle(color:gold,fontWeight:FontWeight.w900)),
       const SizedBox(height:10),
