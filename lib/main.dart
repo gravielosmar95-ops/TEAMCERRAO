@@ -277,7 +277,7 @@ class _HomePageState extends State<HomePage> {
     return await _keepMedia(f.path, 'videos');
   }
 
-  int get _navIndex => tab == 7 ? 3 : (tab >= 0 && tab <= 2 ? tab : 0);
+  int get _navIndex => tab == 0 ? 0 : tab == 1 ? 1 : tab == 2 ? 2 : tab == 3 ? 3 : 4;
 
   void _goTo(int page) {
     if (mounted) setState(() => tab = page);
@@ -298,19 +298,19 @@ class _HomePageState extends State<HomePage> {
               color: aqua, letterSpacing: 2.1, fontWeight: FontWeight.bold)),
           ]),
         ]),
-        actions: [IconButton(tooltip: 'Configuración', onPressed: () => _goTo(6),
-          icon: const Icon(Icons.settings_rounded, color: gold))],
+        actions: const [],
       ),
       body: loading ? const Center(child: CircularProgressIndicator(color: aqua))
         : IndexedStack(index: tab, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _navIndex,
-        onDestinationSelected: (v) => _goTo([0, 1, 2, 7][v]),
+        onDestinationSelected: (v) => _goTo([0, 1, 2, 3, 6][v]),
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.dashboard), label: 'Inicio'),
-          NavigationDestination(icon: Icon(Icons.pets_outlined), selectedIcon: Icon(Icons.pets), label: 'Palomas'),
-          NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'Capturas'),
-          NavigationDestination(icon: Icon(Icons.bar_chart_rounded), selectedIcon: Icon(Icons.insights), label: 'Estadísticas'),
+          NavigationDestination(icon: Icon(Icons.grid_view_rounded), selectedIcon: Icon(Icons.dashboard), label: 'INICIO'),
+          NavigationDestination(icon: Icon(Icons.pets_outlined), selectedIcon: Icon(Icons.pets), label: 'PALOMAS'),
+          NavigationDestination(icon: Icon(Icons.center_focus_strong), label: 'CAPTURAS'),
+          NavigationDestination(icon: Icon(Icons.favorite_outline_rounded), selectedIcon: Icon(Icons.favorite_rounded), label: 'PAREJAS'),
+          NavigationDestination(icon: Icon(Icons.settings_rounded), selectedIcon: Icon(Icons.settings), label: 'CONFIGURACIÓN'),
         ],
       ),
     );
@@ -429,6 +429,8 @@ class _HomePageState extends State<HomePage> {
         ),
         const SizedBox(height: 22),
         _monthlyCapturesCard(year: DateTime.now().year, total: yearCaptures),
+        const SizedBox(height: 18),
+        _statsPage(),
         const SizedBox(height: 12),
         SizedBox(width: double.infinity, child: OutlinedButton.icon(
           onPressed: () => _goTo(5), icon: const Icon(Icons.alarm_rounded, color: gold),
@@ -525,25 +527,11 @@ class _HomePageState extends State<HomePage> {
       const SizedBox(height: 16),
       const Text('MIS EJEMPLARES', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
       const SizedBox(height: 8),
-      Row(children: [
-        Expanded(child: _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF), maleCount)),
-        const SizedBox(width: 9),
-        Expanded(child: _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6), femaleCount)),
-      ]),
+      _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF), maleCount),
+      const SizedBox(height: 9),
+      _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6), femaleCount),
       const SizedBox(height: 9),
       _sexFilterButton('Pichones', Icons.egg_alt, const Color(0xFFFFD34E), chickCount),
-      const SizedBox(height: 14),
-      const Text('REPRODUCCIÓN', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
-      const SizedBox(height: 8),
-      SizedBox(width: double.infinity, child: OutlinedButton.icon(
-        onPressed: () => _goTo(3),
-        icon: const Icon(Icons.favorite_rounded, color: Color(0xFFFF7A9E)),
-        label: const Text('PAREJAS Y REPRODUCCIÓN'),
-        style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
-          side: const BorderSide(color: Color(0xFFFF7A9E), width: 1.2),
-          padding: const EdgeInsets.symmetric(vertical: 15),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-      )),
       const SizedBox(height: 16),
       Container(padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
@@ -1318,7 +1306,7 @@ class _HomePageState extends State<HomePage> {
       counts[birdLabel(b)] = captures.where((c) => c['bird'] == b['id']).length;
     }
     final best = counts.values.isEmpty ? 0 : counts.values.reduce((a,b) => a > b ? a : b);
-    return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 90), children: [
+    return ListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), padding: const EdgeInsets.fromLTRB(0, 12, 0, 12), children: [
       _sectionTitle('ESTADÍSTICAS', 'Rendimiento de cada ejemplar y del palomar', Icons.query_stats, () => _goTo(2), button: 'Ver capturas'),
       Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20), gradient: const LinearGradient(
