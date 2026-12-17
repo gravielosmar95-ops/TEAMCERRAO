@@ -113,17 +113,60 @@ class _HomePageState extends State<HomePage> {
 
   @override void initState() { super.initState(); _load(); }
 
+  static const String _alarmChannelId = 'team_cerrao_alarm_v4';
+
   Future<void> _initAgendaNotifications() async {
     tzdata.initializeTimeZones();
-    // Puerto Rico no utiliza horario de verano.
     tz.setLocalLocation(tz.getLocation('America/Puerto_Rico'));
     const settings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'));
     await notifications.initialize(settings);
     final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    // Canal nuevo: Android no permite cambiar el sonido de un canal ya creado.
+    await android?.createNotificationChannel(const AndroidNotificationChannel(
+      _alarmChannelId,
+      'Alarmas de TEAM CERRAO',
+      description: 'Avisos sonoros del almanaque del palomar',
+      importance: Importance.max,
+      playSound: true,
+      sound: UriAndroidNotificationSound('content://settings/system/alarm_alert'),
+      enableVibration: true,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+    ));
+  }
+
+  Future<bool> _requestAlarmPermissions() async {
+    final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     await android?.requestNotificationsPermission();
-    // Android 12+ exige permiso especial para alarmas exactas.
-    await android?.requestExactAlarmsPermission();
+    var exact = await android?.canScheduleExactNotifications() ?? false;
+    if (!exact) {
+      await android?.requestExactAlarmsPermission();
+      exact = await android?.canScheduleExactNotifications() ?? false;
+    }
+    return exact;
+  }
+
+  Future<void> _testAlarmSound() async {
+    final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await android?.requestNotificationsPermission();
+    await notifications.show(
+      2147483000,
+      'Prueba de alarma · TEAM CERRAO',
+      'Si escuchas este sonido, el canal de alarmas está funcionando.',
+      const NotificationDetails(android: AndroidNotificationDetails(
+        _alarmChannelId,
+        'Alarmas de TEAM CERRAO',
+        channelDescription: 'Avisos sonoros del almanaque del palomar',
+        importance: Importance.max,
+        priority: Priority.max,
+        category: AndroidNotificationCategory.alarm,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        sound: UriAndroidNotificationSound('content://settings/system/alarm_alert'),
+        playSound: true,
+        enableVibration: true,
+        autoCancel: true,
+      )),
+    );
   }
 
   int _agendaNotificationId(Map<String,dynamic> item) =>
@@ -143,22 +186,26 @@ class _HomePageState extends State<HomePage> {
     final when = tz.TZDateTime.from(date, tz.local);
     final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     final canExact = await android?.canScheduleExactNotifications() ?? false;
+    if (!canExact) {
+      throw Exception('Falta permitir las alarmas exactas en los ajustes de Android.');
+    }
     await notifications.zonedSchedule(
       notificationId,
       'TEAM CERRAO · ${item['title']}',
       (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
       when,
       const NotificationDetails(android: AndroidNotificationDetails(
-        'team_cerrao_alarm_v3', 'Alarmas de TEAM CERRAO',
-        channelDescription: 'Alarmas exactas del almanaque del palomar',
+        _alarmChannelId, 'Alarmas de TEAM CERRAO',
+        channelDescription: 'Avisos sonoros del almanaque del palomar',
         importance: Importance.max,
         priority: Priority.max,
         category: AndroidNotificationCategory.alarm,
         audioAttributesUsage: AudioAttributesUsage.alarm,
+        sound: UriAndroidNotificationSound('content://settings/system/alarm_alert'),
         playSound: true,
         enableVibration: true,
         autoCancel: true)),
-      androidScheduleMode: canExact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
   }
 
@@ -190,6 +237,7 @@ class _HomePageState extends State<HomePage> {
     if (birth == null) return false; // Sin fecha válida no se cambia de grupo automáticamente.
     final now = DateTime.now();
     final nineMonthLimit = DateTime(now.year, now.month - 9, now.day);
+    if (birth == null) return bird['stage'] == 'Pichón' || bird['isChick'] == true;
     return birth.isAfter(nineMonthLimit);
   }
 
@@ -234,49 +282,6 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() => tab = page);
   }
 
-  Future<void> _openQuickMenu() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: panel,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => SafeArea(child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 18, 18, 24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 42, height: 4,
-            decoration: BoxDecoration(color: muted.withOpacity(.5),
-              borderRadius: BorderRadius.circular(8))),
-          const SizedBox(height: 18),
-          const Text('ACCESOS RÁPIDOS', style: TextStyle(
-            color: gold, fontWeight: FontWeight.w900, letterSpacing: 2)),
-          const SizedBox(height: 12),
-          _quickMenuTile(ctx, Icons.calendar_month_rounded, 'Almanaque',
-            'Notas, fechas y alarmas del palomar', aqua, 5),
-          _quickMenuTile(ctx, Icons.favorite_rounded, 'Parejas',
-            'Reproducción y registro de pichones', gold, 3),
-          _quickMenuTile(ctx, Icons.settings_rounded, 'Configuración',
-            'Logo, nombre y copias de seguridad', aqua, 6),
-        ]),
-      )),
-    );
-  }
-
-  Widget _quickMenuTile(BuildContext ctx, IconData icon, String title,
-      String subtitle, Color color, int destination) => Card(
-    color: panel2,
-    child: ListTile(
-      leading: Container(width: 44, height: 44,
-        decoration: BoxDecoration(color: color.withOpacity(.13),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withOpacity(.45))),
-        child: Icon(icon, color: color)),
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
-      subtitle: Text(subtitle, style: const TextStyle(color: muted, fontSize: 11)),
-      trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 16, color: aqua),
-      onTap: () { Navigator.pop(ctx); _goTo(destination); },
-    ),
-  );
-
   @override Widget build(BuildContext context) {
     final pages = [_dashboardPage(), _birdsPage(), _capturesPage(),
       _breedingPage(), _treePage(), _agendaPage(), _backupPage(), _statsPage()];
@@ -297,18 +302,6 @@ class _HomePageState extends State<HomePage> {
       ),
       body: loading ? const Center(child: CircularProgressIndicator(color: aqua))
         : IndexedStack(index: tab, children: pages),
-      floatingActionButton: Container(
-        decoration: BoxDecoration(shape: BoxShape.circle,
-          boxShadow: [BoxShadow(color: aqua.withOpacity(.38), blurRadius: 20, spreadRadius: 2)]),
-        child: FloatingActionButton(
-          heroTag: 'teamCerraoQuickMenu',
-          onPressed: _openQuickMenu,
-          backgroundColor: gold,
-          foregroundColor: bg,
-          tooltip: 'Más opciones',
-          child: const Icon(Icons.add_rounded, size: 32),
-        ),
-      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _navIndex,
         onDestinationSelected: (v) => _goTo([0, 1, 2, 7][v]),
@@ -400,39 +393,6 @@ class _HomePageState extends State<HomePage> {
     ),
   ));
 
-  Widget _dashboardWideAction(String title, String subtitle, IconData icon,
-      Color color, int destination) => InkWell(
-    borderRadius: BorderRadius.circular(18),
-    onTap: () => _goTo(destination),
-    child: Container(
-      width: double.infinity,
-      height: 92,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight,
-          colors: [color.withOpacity(.20), panel, panel]),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: color.withOpacity(.48)),
-        boxShadow: [BoxShadow(color: color.withOpacity(.09), blurRadius: 16)],
-      ),
-      child: Row(children: [
-        Container(width: 52, height: 52,
-          decoration: BoxDecoration(color: color.withOpacity(.13),
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(color: color.withOpacity(.42))),
-          child: Icon(icon, color: color, size: 29)),
-        const SizedBox(width: 14),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text(title, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
-          const SizedBox(height: 4),
-          Text(subtitle, style: const TextStyle(color: muted, fontSize: 10)),
-        ])),
-        Icon(Icons.arrow_forward_rounded, color: color, size: 21),
-      ]),
-    ),
-  );
-
   Widget _dashboardPage() {
     final year = DateTime.now().year.toString();
     final yearCaptures = captures.where((c) =>
@@ -441,7 +401,7 @@ class _HomePageState extends State<HomePage> {
       padding: const EdgeInsets.fromLTRB(14, 18, 14, 100),
       children: [
         Container(
-          height: 250,
+          height: 290,
           width: double.infinity,
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -458,7 +418,7 @@ class _HomePageState extends State<HomePage> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (palomarLogo != null && palomarLogo!.isNotEmpty && File(palomarLogo!).existsSync())
-                ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.file(File(palomarLogo!), height: 125, width: 180, fit: BoxFit.contain))
+                ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.file(File(palomarLogo!), height: 175, width: 250, fit: BoxFit.contain))
               else const Icon(Icons.add_photo_alternate_outlined, size: 72, color: gold),
               const SizedBox(height: 14),
               Text(palomarName.toUpperCase(), textAlign: TextAlign.center,
@@ -467,14 +427,61 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const SizedBox(height: 22),
-        _dashboardWideAction(
-          'CAPTURAS DEL AÑO $year',
-          '$yearCaptures capturas registradas · Toca para ver el historial',
-          Icons.calendar_month_rounded,
-          const Color(0xFF58B9FF),
-          2,
-        ),
+        _monthlyCapturesCard(year: DateTime.now().year, total: yearCaptures),
       ],
+    );
+  }
+
+  Widget _monthlyCapturesCard({required int year, required int total}) {
+    const months = ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'];
+    final counts = List<int>.generate(12, (index) {
+      final month = index + 1;
+      return captures.where((c) {
+        final date = DateTime.tryParse((c['date'] ?? '').toString());
+        return date != null && date.year == year && date.month == month;
+      }).length;
+    });
+    final maximum = counts.fold<int>(0, (current, value) => value > current ? value : current);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
+      decoration: BoxDecoration(
+        color: panel,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF58B9FF).withOpacity(.45)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.bar_chart_rounded, color: Color(0xFF58B9FF)),
+          const SizedBox(width: 9),
+          Expanded(child: Text('CAPTURAS POR MES · $year',
+            style: const TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1))),
+          Text('$total', style: const TextStyle(color: aqua, fontSize: 22, fontWeight: FontWeight.w900)),
+        ]),
+        const SizedBox(height: 5),
+        const Text('Resumen mensual de los encierres registrados',
+          style: TextStyle(color: muted, fontSize: 10)),
+        const SizedBox(height: 16),
+        SizedBox(height: 118, child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: List.generate(12, (index) {
+            final value = counts[index];
+            final barHeight = maximum == 0 ? 4.0 : (78.0 * value / maximum).clamp(4.0, 78.0).toDouble();
+            return Expanded(child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Text('$value', style: const TextStyle(color: muted, fontSize: 9, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Container(height: barHeight, decoration: BoxDecoration(
+                  color: const Color(0xFF58B9FF).withOpacity(value == 0 ? .18 : .9),
+                  borderRadius: BorderRadius.circular(5),
+                )),
+                const SizedBox(height: 6),
+                Text(months[index], style: const TextStyle(color: muted, fontSize: 8, fontWeight: FontWeight.w700)),
+              ]),
+            ));
+          }),
+        )),
+      ]),
     );
   }
 
@@ -776,35 +783,109 @@ class _HomePageState extends State<HomePage> {
     notes.dispose();
   }
 
+  Widget _detailChip(String label, dynamic value) => Container(
+    padding: const EdgeInsets.symmetric(horizontal:10, vertical:7),
+    decoration: BoxDecoration(color:panel2,borderRadius:BorderRadius.circular(10),
+      border:Border.all(color:aqua.withOpacity(.2))),
+    child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text(label.toUpperCase(),style:const TextStyle(color:muted,fontSize:8,fontWeight:FontWeight.w800)),
+      Text((value==null||value.toString().trim().isEmpty)?'—':value.toString(),
+        style:const TextStyle(fontSize:10,fontWeight:FontWeight.w700)),
+    ]),
+  );
+
+  Widget _pedigreePersonCard(String label, Map<String,dynamic>? bird) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(color:panel2,borderRadius:BorderRadius.circular(13),
+        border:Border.all(color:gold.withOpacity(.24))),
+      child: Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(label.toUpperCase(),style:const TextStyle(color:gold,fontSize:9,fontWeight:FontWeight.w900,letterSpacing:.5)),
+        const SizedBox(height:6),
+        Text(bird == null ? 'No registrado' : birdLabel(bird),
+          style:TextStyle(color:bird == null ? muted : Colors.white,fontSize:11,fontWeight:FontWeight.w800)),
+        if (bird != null)
+          Text('${bird['sex'] ?? 'Sexo —'} · ${bird['color'] ?? 'Color —'}',
+            style:const TextStyle(color:muted,fontSize:9)),
+      ]),
+    ),
+  );
+
+  Widget _pedigreeSection(Map<String,dynamic> bird) {
+    final father = birdById(bird['father']?.toString());
+    final mother = birdById(bird['mother']?.toString());
+    final descendants = birds.where((x) =>
+      x['father'] == bird['id'] || x['mother'] == bird['id']).toList();
+    return Card(child:Padding(padding:const EdgeInsets.all(13),child:Column(
+      crossAxisAlignment:CrossAxisAlignment.start,children:[
+        const Row(children:[
+          Icon(Icons.account_tree_rounded,color:gold),SizedBox(width:8),
+          Text('PEDIGRÍ DEL EJEMPLAR',style:TextStyle(color:gold,fontWeight:FontWeight.w900,letterSpacing:.7)),
+        ]),
+        const SizedBox(height:12),
+        const Text('GENERACIÓN 1 · PADRES',style:TextStyle(color:aqua,fontSize:10,fontWeight:FontWeight.w900)),
+        const SizedBox(height:7),
+        Row(children:[
+          _pedigreePersonCard('Padre',father),const SizedBox(width:7),
+          _pedigreePersonCard('Madre',mother),
+        ]),
+        const SizedBox(height:13),
+        const Text('GENERACIÓN 2 · ABUELOS',style:TextStyle(color:aqua,fontSize:10,fontWeight:FontWeight.w900)),
+        const SizedBox(height:7),
+        Row(children:[
+          _pedigreePersonCard('Abuelo paterno',father == null ? null : birdById(father['father']?.toString())),
+          const SizedBox(width:7),
+          _pedigreePersonCard('Abuela paterna',father == null ? null : birdById(father['mother']?.toString())),
+        ]),
+        const SizedBox(height:7),
+        Row(children:[
+          _pedigreePersonCard('Abuelo materno',mother == null ? null : birdById(mother['father']?.toString())),
+          const SizedBox(width:7),
+          _pedigreePersonCard('Abuela materna',mother == null ? null : birdById(mother['mother']?.toString())),
+        ]),
+        const SizedBox(height:13),
+        Row(children:[
+          const Text('DESCENDENCIA',style:TextStyle(color:aqua,fontSize:10,fontWeight:FontWeight.w900)),
+          const Spacer(),
+          Text('${descendants.length} registrados',style:const TextStyle(color:muted,fontSize:10)),
+        ]),
+        if(descendants.isEmpty)
+          const Padding(padding:EdgeInsets.only(top:7),child:Text('Todavía no hay descendientes vinculados.',style:TextStyle(color:muted,fontSize:11)))
+        else
+          for(final child in descendants)
+            ListTile(dense:true,contentPadding:EdgeInsets.zero,leading:_photo(child['photo']),
+              title:Text(birdLabel(child),style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)),
+              subtitle:Text('Hijo/a · ${child['sex'] ?? 'Sexo no indicado'}',style:const TextStyle(color:muted,fontSize:10))),
+      ],
+    )));
+  }
+
   void _birdDetail(Map<String,dynamic> b) {
     final own=captures.where((c)=>c['bird']==b['id']).toList();
     showModalBottomSheet(context:context,isScrollControlled:true,backgroundColor:panel,
       builder:(ctx)=>SafeArea(child:Padding(padding:const EdgeInsets.all(18),child:SingleChildScrollView(child:Column(
         crossAxisAlignment:CrossAxisAlignment.start, children:[
-          Row(children:[_photo(b['photo']),const SizedBox(width:12),Expanded(child:Text(birdLabel(b),
-            style:const TextStyle(fontSize:19,fontWeight:FontWeight.bold)))]),
-          const SizedBox(height:14),
-          Text('Sexo: ${b['sex']}\\nColor: ${b['color']}\\nNacimiento: ${b['birth']}\\nProcedencia: ${b['origin']}\\nPadre: ${birdLabel(birdById(b['father'])??{})}\\nMadre: ${birdLabel(birdById(b['mother'])??{})}\\n\\n${b['notes']}',
-            style:const TextStyle(color:muted,height:1.5)),
-          const SizedBox(height: 10),
-          ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            leading: const Icon(Icons.account_tree_rounded, color: gold),
-            title: const Text('PEDIGRÍ DEL EJEMPLAR',
-              style: TextStyle(color: gold, fontWeight: FontWeight.w900)),
-            subtitle: const Text('Padres, abuelos y descendientes',
-              style: TextStyle(color: muted, fontSize: 11)),
-            children: [
-              _ancestor(b['father'], 'Padre', 0),
-              _ancestor(b['mother'], 'Madre', 0),
-              for (final child in birds.where((x) =>
-                  x['father'] == b['id'] || x['mother'] == b['id']))
-                ListTile(
-                  leading: const Icon(Icons.south_rounded, color: aqua),
-                  title: Text('Descendiente: ${birdLabel(child)}'),
-                ),
-            ],
-          ),
+          Row(children:[
+            _photo(b['photo']),const SizedBox(width:12),
+            Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              Text(birdLabel(b),style:const TextStyle(fontSize:18,fontWeight:FontWeight.w900)),
+              Text('Anilla: ${b['ring'] ?? '—'}',style:const TextStyle(color:muted,fontSize:11)),
+            ])),
+          ]),
+          const SizedBox(height:12),
+          Wrap(spacing:7,runSpacing:7,children:[
+            _detailChip('Sexo',b['sex']),
+            _detailChip('Color',b['color']),
+            _detailChip('Nacimiento',b['birth']),
+            _detailChip('Procedencia',b['origin']),
+          ]),
+          if ((b['notes'] ?? '').toString().trim().isNotEmpty) ...[
+            const SizedBox(height:10),
+            const Text('OBSERVACIONES',style:TextStyle(color:gold,fontSize:10,fontWeight:FontWeight.w900)),
+            Text(b['notes'].toString(),style:const TextStyle(color:muted,height:1.4)),
+          ],
+          const SizedBox(height:12),
+          _pedigreeSection(b),
           const SizedBox(height:14),Text('CAPTURAS REALIZADAS: ${own.length}',
             style:const TextStyle(color:gold,fontWeight:FontWeight.bold)),
           for(final c in own) ListTile(leading:_photo(c['photo']),
@@ -993,6 +1074,7 @@ class _HomePageState extends State<HomePage> {
           if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Anilla ya registrada');return;}
           data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text,'sex':sex,
             'birth':birth.text,'father':p['male'],'mother':p['female'],'photo':photo,
+            'stage':'Pichón','isChick':true,
             'color':'','origin':'','notes':''});
           await _save();if(ctx.mounted)Navigator.pop(ctx);snack('Pichón añadido con sus padres vinculados.');
         },child:const Text('Guardar pichón'))],
@@ -1034,6 +1116,12 @@ class _HomePageState extends State<HomePage> {
       ..sort((a,b) => '${a['date']} ${a['time']}'.compareTo('${b['date']} ${b['time']}'));
     return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 100), children: [
       _sectionTitle('ALMANAQUE', 'Organiza fechas, notas y recordatorios', Icons.calendar_month_rounded, _addAgendaItem, button: 'Nueva nota'),
+      OutlinedButton.icon(
+        onPressed: _testAlarmSound,
+        icon: const Icon(Icons.volume_up_rounded, color: aqua),
+        label: const Text('PROBAR SONIDO DE ALARMA'),
+      ),
+      const SizedBox(height: 8),
       Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
         color: panel, borderRadius: BorderRadius.circular(20),
         border: Border.all(color: aqua.withOpacity(.35))),
@@ -1161,7 +1249,16 @@ class _HomePageState extends State<HomePage> {
           final idValue=id(); final dateKey=_agendaDateKey(date); final timeText='${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}';
           final item=<String,dynamic>{'id':idValue,'title':title.text.trim(),'date':dateKey,'time':timeText,'notes':notes.text.trim(),'alarm':alarm,'done':false};
           data['agenda'].add(item); await _save();
-          try {await _scheduleAgendaAlarm(item);} catch(e) {snack('La nota se guardó, pero no se pudo programar la alarma: $e');}
+          if (alarm) {
+            try {
+              final exactGranted = await _requestAlarmPermissions();
+              if (!exactGranted) throw Exception('Permite las alarmas exactas desde los ajustes de Android.');
+              await _scheduleAgendaAlarm(item);
+              snack('Alarma programada correctamente.');
+            } catch(e) {
+              snack('La nota se guardó, pero la alarma no quedó activa: $e');
+            }
+          }
           if(ctx.mounted)Navigator.pop(ctx); setState(()=>selectedAgendaDate=date);
         },child:const Text('Guardar'))],
     )));
