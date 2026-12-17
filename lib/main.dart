@@ -187,7 +187,7 @@ class _HomePageState extends State<HomePage> {
     final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
     final canExact = await android?.canScheduleExactNotifications() ?? false;
     if (!canExact) {
-      throw Exception('Falta permitir las alarmas exactas en los ajustes de Android.');
+      debugPrint('Permiso de alarma exacta no concedido; se usará programación inexacta compatible.');
     }
     await notifications.zonedSchedule(
       notificationId,
@@ -205,7 +205,7 @@ class _HomePageState extends State<HomePage> {
         playSound: true,
         enableVibration: true,
         autoCancel: true)),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: canExact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
   }
 
@@ -230,7 +230,7 @@ class _HomePageState extends State<HomePage> {
   }
   Future<void> _save() async { await LocalData.save(data); if (mounted) setState(() {}); }
   String id() => DateTime.now().microsecondsSinceEpoch.toString();
-  String birdLabel(Map b) => '${b['name']?.toString().isNotEmpty == true ? b['name'] : 'Sin nombre'} · ${b['ring'] ?? ''}';
+  String birdLabel(Map b) { final name = b['name']?.toString().trim(); final ring = b['ring']?.toString().trim(); return [if (name != null && name.isNotEmpty) name else 'Sin nombre', if (ring != null && ring.isNotEmpty) 'Anilla $ring'].join(' · '); }
   bool _isChick(Map<String,dynamic> bird) {
     final raw = (bird['birth'] ?? '').toString().trim();
     final birth = DateTime.tryParse(raw);
@@ -429,6 +429,13 @@ class _HomePageState extends State<HomePage> {
         ),
         const SizedBox(height: 22),
         _monthlyCapturesCard(year: DateTime.now().year, total: yearCaptures),
+        const SizedBox(height: 12),
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(
+          onPressed: () => _goTo(5), icon: const Icon(Icons.alarm_rounded, color: gold),
+          label: const Text('ALARMAS Y RECORDATORIOS'),
+          style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+            side: BorderSide(color: gold.withOpacity(.55)), padding: const EdgeInsets.symmetric(vertical: 15)),
+        )),
       ],
     );
   }
@@ -456,7 +463,12 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(width: 9),
           Expanded(child: Text('CAPTURAS POR MES · $year',
             style: const TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 1))),
-          Text('$total', style: const TextStyle(color: aqua, fontSize: 22, fontWeight: FontWeight.w900)),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            decoration: BoxDecoration(color: aqua.withOpacity(.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: aqua.withOpacity(.35))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              const Text('TOTAL DEL AÑO', style: TextStyle(color: muted, fontSize: 8, fontWeight: FontWeight.w800)),
+              Text('$total', style: const TextStyle(color: aqua, fontSize: 22, fontWeight: FontWeight.w900)),
+            ])),
         ]),
         const SizedBox(height: 5),
         const Text('Resumen mensual de los encierres registrados',
@@ -628,7 +640,7 @@ class _HomePageState extends State<HomePage> {
       content: SizedBox(width:380,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         OutlinedButton.icon(onPressed:()async{final p=await choosePhoto();if(p!=null)setD(()=>photo=p);},
           icon:const Icon(Icons.photo,color:aqua),label:Text(photo.isEmpty?'Añadir foto':'Foto guardada')),
-        _field(ring,'Anilla *'),_field(name,'Nombre'),
+        _field(ring,'Anilla (opcional)'),_field(name,'Nombre'),
         DropdownButtonFormField<String>(value:sex,decoration:const InputDecoration(labelText:'Sexo'),
           items:['Macho','Hembra','Sin especificar'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),
           onChanged:(v)=>setD(()=>sex=v!)),
@@ -643,8 +655,8 @@ class _HomePageState extends State<HomePage> {
       ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
         FilledButton(onPressed:()async{
-          if(ring.text.trim().isEmpty){snack('La anilla es obligatoria');return;}
-          if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Esa anilla ya está registrada');return;}
+          final newRing = ring.text.trim();
+          if(newRing.isNotEmpty && birds.any((b)=>(b['ring'] ?? '').toString().trim()==newRing)){snack('Esa anilla ya está registrada');return;}
           data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text.trim(),'sex':sex,
             'color':color.text,'birth':birth.text,'origin':origin.text,'notes':notes.text,
             'father':father,'mother':mother,'photo':photo});
@@ -696,7 +708,7 @@ class _HomePageState extends State<HomePage> {
                       padding: const EdgeInsets.all(8),
                       child: _photoPreview(photo, height: 110, width: 140),
                     ),
-                  _field(ring, 'Anilla *'),
+                  _field(ring, 'Anilla (opcional)'),
                   _field(name, 'Nombre'),
                   DropdownButtonFormField<String>(
                     value: sex,
@@ -744,11 +756,7 @@ class _HomePageState extends State<HomePage> {
             FilledButton.icon(
               onPressed: () async {
                 final newRing = ring.text.trim();
-                if (newRing.isEmpty) {
-                  snack('La anilla es obligatoria');
-                  return;
-                }
-                if (birds.any((x) =>
+                if (newRing.isNotEmpty && birds.any((x) =>
                     x['id'] != b['id'] && (x['ring'] ?? '').toString().trim() == newRing)) {
                   snack('Esa anilla ya está registrada');
                   return;
@@ -1066,13 +1074,13 @@ class _HomePageState extends State<HomePage> {
       content:SizedBox(width:360,child:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         OutlinedButton.icon(onPressed:()async{final x=await choosePhoto();if(x!=null)setD(()=>photo=x);},
           icon:const Icon(Icons.photo,color:aqua),label:Text(photo.isEmpty?'Foto (opcional)':'Foto guardada')),
-        _field(ring,'Anilla *'),_field(name,'Nombre'),_field(birth,'Fecha de nacimiento'),
+        _field(ring,'Anilla (opcional)'),_field(name,'Nombre'),_field(birth,'Fecha de nacimiento'),
         DropdownButtonFormField<String>(value:sex,items:['Macho','Hembra','Sin especificar'].map((s)=>DropdownMenuItem(value:s,child:Text(s))).toList(),
           onChanged:(v)=>setD(()=>sex=v!)),
       ]))),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancelar')),
-        FilledButton(onPressed:()async{if(ring.text.trim().isEmpty)return;
-          if(birds.any((b)=>b['ring']==ring.text.trim())){snack('Anilla ya registrada');return;}
+        FilledButton(onPressed:()async{final newRing=ring.text.trim();
+          if(newRing.isNotEmpty && birds.any((b)=>(b['ring']??'').toString().trim()==newRing)){snack('Anilla ya registrada');return;}
           data['birds'].add({'id':id(),'ring':ring.text.trim(),'name':name.text,'sex':sex,
             'birth':birth.text,'father':p['male'],'mother':p['female'],'photo':photo,
             'stage':'Pichón','isChick':true,
@@ -1116,13 +1124,20 @@ class _HomePageState extends State<HomePage> {
     final upcoming = agenda.where((a) => (a['date'] ?? '').toString().compareTo(_agendaDateKey(DateTime.now())) >= 0 && a['done'] != true).toList()
       ..sort((a,b) => '${a['date']} ${a['time']}'.compareTo('${b['date']} ${b['time']}'));
     return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 100), children: [
-      _sectionTitle('ALMANAQUE', 'Organiza fechas, notas y recordatorios', Icons.calendar_month_rounded, _addAgendaItem, button: 'Nueva nota'),
-      OutlinedButton.icon(
-        onPressed: _testAlarmSound,
-        icon: const Icon(Icons.volume_up_rounded, color: aqua),
-        label: const Text('PROBAR SONIDO DE ALARMA'),
-      ),
-      const SizedBox(height: 8),
+      _sectionTitle('ALARMAS', 'Todas las alarmas y recordatorios del palomar', Icons.alarm_rounded, _addAgendaItem, button: 'Nueva alarma'),
+      Card(child: Padding(padding: const EdgeInsets.all(13), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('CONFIGURACIÓN DE ALARMAS', style: TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: .8)),
+        const SizedBox(height: 6),
+        const Text('Android 9 a 11 programa alarmas exactas sin permiso especial. En Android 12 o superior puedes permitir alarmas exactas; si no, TEAM CERRAO utilizará avisos programados no exactos.', style: TextStyle(color: muted, fontSize: 11, height: 1.4)),
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          OutlinedButton.icon(onPressed: () async {
+            final exact = await _requestAlarmPermissions();
+            snack(exact ? 'Permisos de notificación y alarmas exactas revisados.' : 'Se usarán alarmas no exactas si Android no concede el permiso especial.');
+          }, icon: const Icon(Icons.settings_suggest, color: aqua), label: const Text('CONFIGURAR PERMISOS')),
+          OutlinedButton.icon(onPressed: _testAlarmSound, icon: const Icon(Icons.volume_up_rounded, color: aqua), label: const Text('PROBAR SONIDO')),
+        ]),
+      ]))),
       Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(
         color: panel, borderRadius: BorderRadius.circular(20),
         border: Border.all(color: aqua.withOpacity(.35))),
