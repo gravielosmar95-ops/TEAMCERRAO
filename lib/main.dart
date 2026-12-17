@@ -108,8 +108,8 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _initAgendaNotifications() async {
     tzdata.initializeTimeZones();
-    // Puerto Rico no utiliza horario de verano.
-    tz.setLocalLocation(tz.getLocation('America/Puerto_Rico'));
+    // DateTime.parse interpreta la fecha/hora usando la zona local del teléfono.
+    // TZDateTime.from conserva ese instante; no se fuerza una zona horaria externa.
     const settings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'));
     await notifications.initialize(settings);
@@ -128,7 +128,7 @@ class _HomePageState extends State<HomePage> {
       await notifications.cancel(notificationId);
       return;
     }
-    final date = DateTime.tryParse('${item['date']} ${item['time']}');
+    final date = DateTime.tryParse('${item['date']}T${item['time']}:00');
     if (date == null || !date.isAfter(DateTime.now())) {
       await notifications.cancel(notificationId);
       return;
@@ -136,12 +136,12 @@ class _HomePageState extends State<HomePage> {
     final when = tz.TZDateTime.from(date, tz.local);
     await notifications.zonedSchedule(
       notificationId,
-      'PALOMERO QBANO · ${item['title']}',
+      'TEAM CERRAO · ${item['title']}',
       (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
       when,
       const NotificationDetails(android: AndroidNotificationDetails(
-        'palomero_qbano_alarm_v2', 'Alarmas de PALOMERO QBANO',
-        channelDescription: 'Alarmas exactas del almanaque del palomar',
+        'team_cerrao_alarm_v3', 'Alarmas de TEAM CERRAO',
+        channelDescription: 'Alarmas de recordatorios del calendario de TEAM CERRAO',
         importance: Importance.max,
         priority: Priority.max,
         category: AndroidNotificationCategory.alarm,
@@ -154,13 +154,27 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _restoreAgendaAlarms() async {
+    // Limpia notificaciones pendientes que ya no tienen una nota activa.
+    // Esto también retira alarmas antiguas que quedaron huérfanas tras una eliminación.
+    final activeIds = <int>{};
     for (final item in agenda) {
-      if (item['done'] != true && item['alarm'] == true) {
-        try {
-          await _scheduleAgendaAlarm(item);
-        } catch (e) {
-          debugPrint('No se pudo restaurar la alarma ${item['id']}: $e');
-        }
+      if (item['alarm'] == true && item['done'] != true) {
+        activeIds.add(_agendaNotificationId(item));
+      }
+    }
+    final pending = await notifications.pendingNotificationRequests();
+    for (final request in pending) {
+      if (!activeIds.contains(request.id)) {
+        await notifications.cancel(request.id);
+      }
+    }
+
+    // Reprograma únicamente las alarmas que todavía existen en el calendario.
+    for (final item in agenda) {
+      try {
+        await _scheduleAgendaAlarm(item);
+      } catch (e) {
+        debugPrint('No se pudo restaurar la alarma ${item['id']}: $e');
       }
     }
   }
@@ -1064,7 +1078,16 @@ class _HomePageState extends State<HomePage> {
           catch(e) { snack('No se pudo reactivar la alarma: $e'); }
         }
       }
-      if(v=='delete') {await notifications.cancel(int.parse(a['id'].toString()) % 2147483647);data['agenda'].removeWhere((x)=>x['id']==a['id']);}
+      if(v=='delete') {
+        // Cancelar la notificación antes de retirar y guardar la nota.
+        final notificationId = _agendaNotificationId(a);
+        await notifications.cancel(notificationId);
+        (data['agenda'] as List).removeWhere(
+          (x) => x['id']?.toString() == a['id']?.toString(),
+        );
+        await _save();
+        return;
+      }
       await _save();
     },itemBuilder:(_)=>[PopupMenuItem(value:'done',child:Text(a['done']==true?'Marcar pendiente':'Marcar realizada')),const PopupMenuItem(value:'delete',child:Text('Eliminar'))]),
   ));
