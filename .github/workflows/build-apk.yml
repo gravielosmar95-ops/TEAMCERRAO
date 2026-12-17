@@ -48,6 +48,23 @@ jobs:
           s = p.read_text()
           kotlin = p.name.endswith(".kts")
 
+          # Las dependencias Android actuales requieren compileSdk 36.
+          s, count = re.subn(
+              r"compileSdk\s*=\s*(?:flutter\.compileSdkVersion|\d+)",
+              "compileSdk = 36",
+              s,
+              count=1,
+          )
+          if count == 0:
+              s, count = re.subn(
+                  r"compileSdkVersion\s+(?:flutter\.compileSdkVersion|\d+)",
+                  "compileSdkVersion 36",
+                  s,
+                  count=1,
+              )
+          if count == 0:
+              raise SystemExit("No se pudo configurar compileSdk 36 en Gradle.")
+
           if kotlin:
               enabled = "isCoreLibraryDesugaringEnabled = true"
               dependency = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")'
