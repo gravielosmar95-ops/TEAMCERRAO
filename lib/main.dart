@@ -234,10 +234,11 @@ class _HomePageState extends State<HomePage> {
   bool _isChick(Map<String,dynamic> bird) {
     final raw = (bird['birth'] ?? '').toString().trim();
     final birth = DateTime.tryParse(raw);
-    if (birth == null) return false; // Sin fecha válida no se cambia de grupo automáticamente.
+    if (birth == null) {
+      return bird['stage'] == 'Pichón' || bird['isChick'] == true;
+    }
     final now = DateTime.now();
     final nineMonthLimit = DateTime(now.year, now.month - 9, now.day);
-    if (birth == null) return bird['stage'] == 'Pichón' || bird['isChick'] == true;
     return birth.isAfter(nineMonthLimit);
   }
 
