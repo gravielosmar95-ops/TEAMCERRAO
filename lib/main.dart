@@ -1,5 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:cross_file/cross_file.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
@@ -103,6 +108,8 @@ class _HomePageState extends State<HomePage> {
   List<Map<String,dynamic>> get agenda => List<Map<String,dynamic>>.from(data['agenda']);
   final FlutterLocalNotificationsPlugin notifications = FlutterLocalNotificationsPlugin();
   DateTime selectedAgendaDate = DateTime.now();
+  String get palomarName => (data['settings']?['name'] ?? 'TEAM CERRAO').toString();
+  String? get palomarLogo => data['settings']?['logo']?.toString();
 
   @override void initState() { super.initState(); _load(); }
 
@@ -134,13 +141,15 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     final when = tz.TZDateTime.from(date, tz.local);
+    final android = notifications.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    final canExact = await android?.canScheduleExactNotifications() ?? false;
     await notifications.zonedSchedule(
       notificationId,
       'TEAM CERRAO · ${item['title']}',
       (item['notes'] ?? '').toString().isEmpty ? 'Tienes una actividad pendiente en tu almanaque.' : item['notes'].toString(),
       when,
       const NotificationDetails(android: AndroidNotificationDetails(
-        'team_cerrao_alarm_v2', 'Alarmas de TEAM CERRAO',
+        'team_cerrao_alarm_v3', 'Alarmas de TEAM CERRAO',
         channelDescription: 'Alarmas exactas del almanaque del palomar',
         importance: Importance.max,
         priority: Priority.max,
@@ -149,7 +158,7 @@ class _HomePageState extends State<HomePage> {
         playSound: true,
         enableVibration: true,
         autoCancel: true)),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: canExact ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime);
   }
 
@@ -168,6 +177,7 @@ class _HomePageState extends State<HomePage> {
   Future<void> _load() async {
     await _initAgendaNotifications();
     data = await LocalData.load();
+    data.putIfAbsent('settings', () => <String,dynamic>{'name':'TEAM CERRAO','logo':''});
     if (mounted) setState(() => loading = false);
     await _restoreAgendaAlarms();
   }
@@ -244,8 +254,8 @@ class _HomePageState extends State<HomePage> {
             'Notas, fechas y alarmas del palomar', aqua, 5),
           _quickMenuTile(ctx, Icons.favorite_rounded, 'Parejas',
             'Reproducción y registro de pichones', gold, 3),
-          _quickMenuTile(ctx, Icons.account_tree_rounded, 'Pedigree',
-            'Ascendencia y descendientes', const Color(0xFF58B9FF), 4),
+          _quickMenuTile(ctx, Icons.settings_rounded, 'Configuración',
+            'Logo, nombre y copias de seguridad', aqua, 6),
         ]),
       )),
     );
@@ -276,14 +286,14 @@ class _HomePageState extends State<HomePage> {
           Icon(Icons.hub_rounded, color: gold, size: 25),
           SizedBox(width: 10),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('TEAM CERRAO', style: TextStyle(fontWeight: FontWeight.w900,
+            Text(palomarName, style: TextStyle(fontWeight: FontWeight.w900,
               letterSpacing: 1.8, fontSize: 17)),
             Text('CONTROL DE ENCIERRE', style: TextStyle(fontSize: 9,
               color: aqua, letterSpacing: 2.1, fontWeight: FontWeight.bold)),
           ]),
         ]),
-        actions: [IconButton(tooltip: 'Inicio', onPressed: () => _goTo(0),
-          icon: const Icon(Icons.dashboard_customize_outlined, color: gold))],
+        actions: [IconButton(tooltip: 'Configuración', onPressed: () => _goTo(6),
+          icon: const Icon(Icons.settings_rounded, color: gold))],
       ),
       body: loading ? const Center(child: CircularProgressIndicator(color: aqua))
         : IndexedStack(index: tab, children: pages),
@@ -447,15 +457,12 @@ class _HomePageState extends State<HomePage> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.add_photo_alternate_outlined, size: 72, color: gold),
+              if (palomarLogo != null && palomarLogo!.isNotEmpty && File(palomarLogo!).existsSync())
+                ClipRRect(borderRadius: BorderRadius.circular(18), child: Image.file(File(palomarLogo!), height: 125, width: 180, fit: BoxFit.contain))
+              else const Icon(Icons.add_photo_alternate_outlined, size: 72, color: gold),
               const SizedBox(height: 14),
-              const Text('LOGO DEL PALOMAR',
-                style: TextStyle(color: gold, fontWeight: FontWeight.w900,
-                  letterSpacing: 2, fontSize: 16)),
-              const SizedBox(height: 8),
-              const Text('TEAM CERRAO',
-                style: TextStyle(color: aqua, fontWeight: FontWeight.bold,
-                  letterSpacing: 2, fontSize: 12)),
+              Text(palomarName.toUpperCase(), textAlign: TextAlign.center,
+                style: const TextStyle(color: gold, fontWeight: FontWeight.w900, letterSpacing: 2, fontSize: 18)),
             ],
           ),
         ),
@@ -476,56 +483,47 @@ class _HomePageState extends State<HomePage> {
         ? birds.where((b) => _isChick(b)).toList()
         : birds.where((b) => b['sex'] == birdFilter && !_isChick(b)).toList();
     final count = visibleBirds.length;
-    final filterColor = birdFilter == 'Macho'
-        ? const Color(0xFF168CFF)
-        : birdFilter == 'Hembra'
-            ? const Color(0xFFFF72B6)
-            : const Color(0xFFFFD34E);
-    final filterIcon = birdFilter == 'Macho'
-        ? Icons.male
+    final filterColor = birdFilter == 'Macho' ? const Color(0xFF168CFF)
+        : birdFilter == 'Hembra' ? const Color(0xFFFF72B6) : const Color(0xFFFFD34E);
+    final filterIcon = birdFilter == 'Macho' ? Icons.male
         : birdFilter == 'Hembra' ? Icons.female : Icons.egg_alt;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 90),
-      children: [
-        _sectionTitle('PALOMAS', 'Selecciona el grupo de ejemplares',
-          Icons.pets, _addBird),
-        Row(children: [
-          Expanded(child: _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF))),
-          const SizedBox(width: 7),
-          Expanded(child: _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6))),
-          const SizedBox(width: 7),
-          Expanded(child: _sexFilterButton('Pichones', Icons.egg_alt, const Color(0xFFFFD34E))),
-        ]),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: panel,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: filterColor, width: 1.2)),
-          child: Row(children: [
-            Icon(filterIcon, color: filterColor, size: 25),
-            const SizedBox(width: 9),
-            Text(birdFilter.toUpperCase(),
-              style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4)),
-            const Spacer(),
-            Text('$count EJEMPLARES',
-              style: const TextStyle(color: muted, fontSize: 10)),
-          ]),
-        ),
-        const SizedBox(height: 8),
-        if (visibleBirds.isEmpty)
-          _Empty(birdFilter == 'Pichones'
-            ? 'No hay pichones menores de nueve meses registrados.'
-            : 'Todavía no hay ejemplares en este grupo.'),
-        if (visibleBirds.isNotEmpty) _groupCard(birdFilter, visibleBirds),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _addBird,
-          icon: const Icon(Icons.add, color: gold),
-          label: const Text('REGISTRAR NUEVA PALOMA'),
-        ),
-      ],
-    );
+    return ListView(padding: const EdgeInsets.fromLTRB(14, 12, 14, 90), children: [
+      _sectionTitle('PALOMAS', 'Ejemplares, grupos y reproducción', Icons.pets, _addBird),
+      Row(children: [
+        Expanded(child: _sexFilterButton('Macho', Icons.male, const Color(0xFF168CFF))),
+        const SizedBox(width: 7),
+        Expanded(child: _sexFilterButton('Hembra', Icons.female, const Color(0xFFFF72B6))),
+        const SizedBox(width: 7),
+        Expanded(child: _sexFilterButton('Pichones', Icons.egg_alt, const Color(0xFFFFD34E))),
+      ]),
+      const SizedBox(height: 10),
+      SizedBox(width: double.infinity, child: OutlinedButton.icon(
+        onPressed: () => _goTo(3),
+        icon: const Icon(Icons.favorite_rounded, color: Color(0xFFFF7A9E)),
+        label: const Text('PAREJAS Y REPRODUCCIÓN'),
+        style: OutlinedButton.styleFrom(foregroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFFF7A9E), width: 1.2),
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+      )),
+      const SizedBox(height: 12),
+      Container(padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: filterColor, width: 1.2)),
+        child: Row(children: [
+          Icon(filterIcon, color: filterColor, size: 25), const SizedBox(width: 9),
+          Text(birdFilter.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4)),
+          const Spacer(), Text('$count EJEMPLARES', style: const TextStyle(color: muted, fontSize: 10)),
+        ])),
+      const SizedBox(height: 8),
+      if (visibleBirds.isEmpty) _Empty(birdFilter == 'Pichones'
+        ? 'No hay pichones menores de nueve meses registrados.'
+        : 'Todavía no hay ejemplares en este grupo.'),
+      if (visibleBirds.isNotEmpty) _groupCard(birdFilter, visibleBirds),
+      const SizedBox(height: 8),
+      OutlinedButton.icon(onPressed: _addBird,
+        icon: const Icon(Icons.add, color: gold), label: const Text('REGISTRAR NUEVA PALOMA')),
+    ]);
   }
 
   Widget _sexFilterButton(String sex, IconData icon, Color color) => InkWell(
@@ -536,9 +534,9 @@ class _HomePageState extends State<HomePage> {
         color: birdFilter == sex ? color.withOpacity(.22) : panel,
         borderRadius: BorderRadius.circular(15),
         border: Border.all(color: birdFilter == sex ? color : color.withOpacity(.35), width: birdFilter == sex ? 2 : 1)),
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(icon, color: color), const SizedBox(width: 7),
-        Text(sex == 'Pichones' ? 'PICHONES' : sex.toUpperCase() + 'S', style: TextStyle(color: color, fontWeight: FontWeight.w900, letterSpacing: 1)),
+      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(icon, color: color, size: 25), const SizedBox(height: 6),
+        FittedBox(fit: BoxFit.scaleDown, child: Text(sex == 'Pichones' ? 'PICHONES' : sex.toUpperCase() + 'S', style: TextStyle(color: color, fontWeight: FontWeight.w900, letterSpacing: .5, fontSize: 11))),
       ])),
   );
 
@@ -1138,8 +1136,10 @@ class _HomePageState extends State<HomePage> {
     );
     if (confirmed != true) return;
     await notifications.cancel(_agendaNotificationId(item));
-    data['agenda'].removeWhere((x) => x['id'] == item['id']);
-    await _save();
+    data['agenda'] = List<Map<String,dynamic>>.from(data['agenda'] ?? [])
+      ..removeWhere((x) => x['id'].toString() == item['id'].toString());
+    await LocalData.save(data);
+    if (mounted) setState(() {});
     if (mounted) snack('Recordatorio eliminado.');
   }
 
