@@ -1216,21 +1216,152 @@ class _HomePageState extends State<HomePage> {
     ]);
   }
 
+  Future<void> _editPalomarSettings() async {
+    final settings = Map<String,dynamic>.from(data['settings'] ?? {});
+    final name = TextEditingController(text: (settings['name'] ?? 'TEAM CERRAO').toString());
+    String logo = (settings['logo'] ?? '').toString();
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        backgroundColor: panel, title: const Text('Datos del palomar'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'Nombre del palomar')),
+          const SizedBox(height: 12),
+          if (logo.isNotEmpty && File(logo).existsSync())
+            ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.file(File(logo), height: 120, fit: BoxFit.contain))
+          else const Icon(Icons.add_photo_alternate_outlined, color: gold, size: 64),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(onPressed: () async { final path = await choosePhoto(); if (path != null) setD(() => logo = path); },
+            icon: const Icon(Icons.photo_library_outlined), label: const Text('Elegir foto del logo')),
+          if (logo.isNotEmpty) TextButton.icon(onPressed: () => setD(() => logo = ''),
+            icon: const Icon(Icons.delete_outline), label: const Text('Quitar logo')),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () async {
+            if (name.text.trim().isEmpty) { snack('Escribe el nombre del palomar.'); return; }
+            data['settings'] = {'name': name.text.trim(), 'logo': logo};
+            await _save(); if (ctx.mounted) Navigator.pop(ctx);
+          }, child: const Text('Guardar cambios')),
+        ],
+      ),
+    ));
+  }
+
+  void _collectMediaPaths(dynamic value, Set<String> paths) {
+    if (value is Map) { for (final v in value.values) { _collectMediaPaths(v, paths); } }
+    else if (value is List) { for (final v in value) { _collectMediaPaths(v, paths); } }
+    else if (value is String && value.startsWith('/')) { paths.add(value); }
+  }
+
+  void _replaceBackupPath(dynamic value, String oldPath, String newPath) {
+    if (value is Map) {
+      for (final key in value.keys.toList()) {
+        if (value[key] == oldPath) value[key] = newPath;
+        else _replaceBackupPath(value[key], oldPath, newPath);
+      }
+    } else if (value is List) {
+      for (var i = 0; i < value.length; i++) {
+        if (value[i] == oldPath) value[i] = newPath;
+        else _replaceBackupPath(value[i], oldPath, newPath);
+      }
+    }
+  }
+
+  Future<Uint8List> _createBackupZip() async {
+    final root = await getApplicationDocumentsDirectory();
+    final mediaRoot = Directory('${root.path}/team_cerrao');
+    final snapshot = jsonDecode(jsonEncode(data));
+    final paths = <String>{}; _collectMediaPaths(snapshot, paths);
+    final archive = Archive(); final used = <String>{};
+    for (final path in paths) {
+      if (!path.startsWith(mediaRoot.path)) continue;
+      final file = File(path); if (!await file.exists()) continue;
+      final relative = path.substring(mediaRoot.path.length).replaceAll('\\\\', '/').replaceFirst(RegExp(r'^/'), '');
+      if (used.add(relative)) {
+        final bytes = await file.readAsBytes();
+        archive.addFile(ArchiveFile('media/$relative', bytes.length, bytes));
+      }
+      _replaceBackupPath(snapshot, path, 'BACKUP_MEDIA:$relative');
+    }
+    final jsonBytes = utf8.encode(jsonEncode(snapshot));
+    archive.addFile(ArchiveFile('team_cerrao_backup.json', jsonBytes.length, jsonBytes));
+    final zipped = ZipEncoder().encode(archive);
+    if (zipped == null) throw Exception('No se pudo crear el archivo ZIP.');
+    return Uint8List.fromList(zipped);
+  }
+
+  Future<void> _exportBackup({bool share = false}) async {
+    try {
+      final bytes = await _createBackupZip();
+      final fileName = 'TEAM_CERRAO_respaldo_${DateTime.now().toIso8601String().substring(0,10)}.zip';
+      if (share) {
+        final temp = await getTemporaryDirectory();
+        final file = File('${temp.path}/$fileName');
+        await file.writeAsBytes(bytes, flush: true);
+        await Share.shareXFiles([XFile(file.path)], text: 'Copia de seguridad de ${palomarName}. Puedes enviarla a tu correo o guardarla en Drive.');
+      } else {
+        final path = await FilePicker.platform.saveFile(dialogTitle: 'Guardar copia de TEAM CERRAO',
+          fileName: fileName, type: FileType.custom, allowedExtensions: ['zip'], bytes: bytes);
+        if (path != null) snack('Copia exportada correctamente.');
+      }
+    } catch (e) { snack('No se pudo exportar la copia: $e'); }
+  }
+
+  Future<void> _importBackup() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip'], withData: true);
+      if (picked == null || picked.files.single.bytes == null) return;
+      final decoded = ZipDecoder().decodeBytes(picked.files.single.bytes!);
+      ArchiveFile? jsonFile;
+      for (final f in decoded.files) { if (f.isFile && f.name == 'team_cerrao_backup.json') { jsonFile = f; break; } }
+      if (jsonFile == null) { snack('El archivo no es una copia válida de TEAM CERRAO.'); return; }
+      final imported = jsonDecode(utf8.decode(jsonFile.content as List<int>)) as Map<String,dynamic>;
+      for (final key in ['birds','captures','pairs','health','agenda']) { imported.putIfAbsent(key, () => []); }
+      imported.putIfAbsent('settings', () => {'name':'TEAM CERRAO','logo':''});
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        backgroundColor: panel, title: const Text('Restaurar copia'),
+        content: const Text('La importación reemplazará los registros actuales de este teléfono. ¿Deseas continuar?'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restaurar'))],
+      ));
+      if (confirmed != true) return;
+      final root = await getApplicationDocumentsDirectory();
+      final mediaRoot = Directory('${root.path}/team_cerrao'); await mediaRoot.create(recursive: true);
+      for (final file in decoded.files.where((f) => f.isFile && f.name.startsWith('media/'))) {
+        final relative = file.name.substring(6);
+        final target = File('${mediaRoot.path}/$relative');
+        await target.parent.create(recursive: true);
+        await target.writeAsBytes(file.content as List<int>, flush: true);
+        _replaceBackupPath(imported, 'BACKUP_MEDIA:$relative', target.path);
+      }
+      await notifications.cancelAll(); data = imported; await _save();
+      await _restoreAgendaAlarms(); snack('Copia restaurada correctamente.');
+    } catch (e) { snack('No se pudo importar la copia: $e'); }
+  }
+
   Widget _backupPage()=>ListView(padding:const EdgeInsets.all(14),children:[
-    _sectionTitle('Respaldo de datos','Protección de tus registros',Icons.backup,()=>snack('El respaldo exportable se añadirá en una siguiente mejora.'),button:'Información'),
+    _sectionTitle('CONFIGURACIÓN','Personaliza y protege tu palomar',Icons.settings_rounded,_editPalomarSettings,button:'Editar'),
     Card(child:Padding(padding:const EdgeInsets.all(15),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      const Icon(Icons.shield_outlined,color:aqua,size:30),
+      const Text('IDENTIDAD DEL PALOMAR',style:TextStyle(color:gold,fontWeight:FontWeight.w900)),
       const SizedBox(height:10),
-      const Text('Almacenamiento local',style:TextStyle(fontWeight:FontWeight.bold,fontSize:17)),
-      const SizedBox(height:6),
-      const Text('Los registros se guardan en este teléfono. Las nuevas fotos y vídeos se copian al almacenamiento privado de TEAM CERRAO.',
-        style:TextStyle(color:muted,height:1.4)),
+      Row(children:[
+        if(palomarLogo!=null && palomarLogo!.isNotEmpty && File(palomarLogo!).existsSync())
+          ClipRRect(borderRadius:BorderRadius.circular(12),child:Image.file(File(palomarLogo!),width:64,height:64,fit:BoxFit.cover))
+        else const Icon(Icons.home_work_outlined,color:aqua,size:48),
+        const SizedBox(width:12), Expanded(child:Text(palomarName,style:const TextStyle(fontWeight:FontWeight.w900,fontSize:18))),
+      ]),
       const Divider(height:24),
-      Text('Palomas: ${birds.length}  ·  Capturas: ${captures.length}\\nParejas: ${pairs.length}  ·  Notas: ${agenda.length}',
-        style:const TextStyle(color:gold,fontWeight:FontWeight.bold)),
+      const Text('COPIAS DE SEGURIDAD',style:TextStyle(color:gold,fontWeight:FontWeight.w900)),
+      const SizedBox(height:8),
+      Text('Palomas: ${birds.length} · Capturas: ${captures.length} · Parejas: ${pairs.length} · Notas: ${agenda.length}',style:const TextStyle(color:muted,fontSize:11)),
       const SizedBox(height:10),
-      const Text('Importante: antes de cambiar de teléfono, necesitaremos incorporar una función de exportación y recuperación de copias que incluya también las fotos y vídeos.',
-        style:TextStyle(color:muted,fontSize:11)),
+      SizedBox(width:double.infinity,child:FilledButton.icon(onPressed:()=>_exportBackup(),icon:const Icon(Icons.file_download_outlined),label:const Text('EXPORTAR CONTENIDO'))),
+      const SizedBox(height:8),
+      SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:_importBackup,icon:const Icon(Icons.file_upload_outlined),label:const Text('IMPORTAR CONTENIDO'))),
+      const SizedBox(height:8),
+      SizedBox(width:double.infinity,child:OutlinedButton.icon(onPressed:()=>_exportBackup(share:true),icon:const Icon(Icons.cloud_upload_outlined),label:const Text('ENVIAR A CORREO O NUBE'))),
+      const SizedBox(height:8),
+      const Text('Al compartir, podrás elegir Gmail, Google Drive u otra aplicación disponible. El ZIP incluye registros, fotografías y vídeos.',style:TextStyle(color:muted,fontSize:11,height:1.4)),
     ]))),
   ]);
 }
