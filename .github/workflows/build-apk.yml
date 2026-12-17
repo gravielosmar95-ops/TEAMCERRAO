@@ -121,8 +121,39 @@ jobs:
       - name: Instalar dependencias
         run: flutter pub get
 
-      - name: Compilar APK
-        run: flutter build apk --release
+      - name: Ajustar compileSdk de plugins Android
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          root = Path.home() / ".pub-cache" / "hosted" / "pub.dev"
+          changed = []
+          for pattern in ("**/android/build.gradle", "**/android/build.gradle.kts"):
+              for path in root.glob(pattern):
+                  source = path.read_text()
+                  updated, count = re.subn(
+                      r"(?m)^(\\s*compileSdk(?:Version)?\\s*)(?:=\\s*)?(?:flutter\\.compileSdkVersion|\\d+)",
+                      lambda match: match.group(1) + ("= 36" if path.suffix == ".kts" else "36"),
+                      source,
+                  )
+                  if count:
+                      path.write_text(updated)
+                      changed.append(str(path))
+          for path in changed:
+              print("compileSdk 36:", path)
+          lifecycle = [p for p in changed if "flutter_plugin_android_lifecycle" in str(p)]
+          picker = [p for p in changed if "file_picker" in str(p)]
+          if not lifecycle or not picker:
+              raise SystemExit("No se actualizaron los módulos Android de file_picker y flutter_plugin_android_lifecycle.")
+          print("Plugins Android actualizados correctamente.")
+          PY
+
+      - name: Verificar compileSdk antes de compilar
+        run: |
+          grep -nE 'compileSdk(Version)?' android/app/build.gradle* || true
+          flutter build apk --release
 
       - name: Guardar APK como artefacto
         uses: actions/upload-artifact@v4
