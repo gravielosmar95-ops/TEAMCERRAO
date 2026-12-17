@@ -94,6 +94,7 @@ jobs:
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.RECEIVE_BOOT_COMPLETED",
               "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.VIBRATE",
           ]
           for permission in perms:
               tag = f'<uses-permission android:name="{permission}"/>'
