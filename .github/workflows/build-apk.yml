@@ -134,7 +134,7 @@ jobs:
               for path in root.glob(pattern):
                   source = path.read_text()
                   updated, count = re.subn(
-                      r"(?m)^(\\s*compileSdk(?:Version)?\\s*)(?:=\\s*)?(?:flutter\\.compileSdkVersion|\\d+)",
+                      r"(?m)^(\s*compileSdk(?:Version)?\s*)(?:=\s*)?(?:flutter\.compileSdkVersion|\d+)",
                       lambda match: match.group(1) + ("= 36" if path.suffix == ".kts" else "36"),
                       source,
                   )
